@@ -1,0 +1,28 @@
+version: '3.8'
+
+services:
+  educational-ai:
+    build: .
+    container_name: educational-ai-service
+    ports:
+      - "2003:2003"
+    volumes:
+      - ./app:/app/app
+      - ./app/api_keys.py:/app/app/api_keys.py
+    environment:
+      - PYTHONPATH=/app
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:2003/api/educational-ai/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - educational-ai-network
+
+networks:
+  educational-ai-network:
+    driver: bridge
+
+
