@@ -11,10 +11,10 @@ from typing import Dict, Any, Optional
 
 app = FastAPI(title="Educational AI Service")
 
-# Configure CORS
+# Configure CORS - Allow connections from React dev server
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:3000", "http://localhost:3001", "https://andrewslearning.com", "*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -104,6 +104,49 @@ async def health():
 
 @app.websocket("/wschat/QA/{username}")
 async def websocket_endpoint(websocket: WebSocket, username: str):
+    """WebSocket endpoint matching Django's URL pattern"""
+    await websocket.accept()
+    session_id = f"{username}_{id(websocket)}"
+    
+    print(f"✅ WebSocket connected: {username} (session: {session_id})")
+    
+    # Send initial connection message
+    await websocket.send_json({
+        "type": "system_message",
+        "message": "Connected to Educational AI Assistant (FastAPI). I can help you navigate the platform!"
+    })
+    
+    try:
+        while True:
+            # Receive message
+            data = await websocket.receive_text()
+            message_data = json.loads(data)
+            
+            # Send processing status
+            await websocket.send_json({
+                "type": "status",
+                "message": "Processing..."
+            })
+            
+            # Process the message
+            question = message_data.get("question", "")
+            response = await assistant.process_message(question, session_id)
+            
+            # Send response
+            await websocket.send_json(response)
+            
+    except WebSocketDisconnect:
+        print(f"❌ WebSocket disconnected: {username}")
+    except Exception as e:
+        print(f"Error: {e}")
+        await websocket.send_json({
+            "type": "error",
+            "message": str(e)
+        })
+
+# Also add a route with trailing slash
+@app.websocket("/wschat/QA/{username}/")
+async def websocket_endpoint_slash(websocket: WebSocket, username: str):
     """WebSocket endpoint matching Django's URL pattern"""
     await websocket.accept()
     session_id = f"{username}_{id(websocket)}"
