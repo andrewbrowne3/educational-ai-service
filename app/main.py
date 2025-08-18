@@ -14,7 +14,15 @@ app = FastAPI(title="Educational AI Service")
 # Configure CORS - Allow connections from React dev server
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:3001", "https://andrewslearning.com", "*"],
+    allow_origins=[
+        "http://localhost:3000", 
+        "http://localhost:3001", 
+        "https://andrewslearning.com",
+        "https://thestemcenter.org",
+        "https://www.thestemcenter.org",
+        "https://api.thestemcenter.org",
+        "*"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
