@@ -19,6 +19,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY app/ ./app/
 
+# Copy environment file
+COPY .env .env
+
 # Create API keys file (will be overridden by volume mount)
 RUN touch app/api_keys.py
 

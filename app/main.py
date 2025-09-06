@@ -1,14 +1,24 @@
 """
-Educational AI Service - FastAPI WebSocket Server
-Direct replacement for Django SimpleQAConsumer
+Educational AI Service - FastAPI WebSocket Server with ReAct Framework
 """
 
 import json
-from typing import Any, Dict
+import uuid
+import os
+from typing import Any, Dict, Optional
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+import asyncio
+from dotenv import load_dotenv
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+# Load environment variables from .env file
+load_dotenv()
 
-app = FastAPI(title="Educational AI Service")
+from app.state import ReActEducationalState
+from app.agents.react_agent import educational_graph, NAVIGATION_ROUTES, get_route_category
+
+app = FastAPI(title="Educational AI Service with ReAct")
 
 # CORS is handled by nginx in production
 # For local development without nginx, uncomment the following:
@@ -21,83 +31,363 @@ app = FastAPI(title="Educational AI Service")
 #     allow_headers=["*"],
 # )
 
-# Navigation routes mapping
-NAVIGATION_ROUTES = {
-    # Main sections
-    "home": "/",
-    "arcade": "/arcade",
-    "qa": "/qa",
-    "ml": "/ML",
-    "courses": "/Courses",
-    "interactive_labs": "/InteractiveLabs",
-    "profile": "/Profile",
-    "blog": "/Blog",
-    "chat": "/Chat",
-    "whiteboard": "/Whiteboard",
-    "code_editor": "/code-editor",
-    "nomenclature": "/nomenclature",
-    "assessments": "/AdaptiveAssessments",
-    # Subject areas
-    "calculators": "/Calculators",
-    "algebra": "/Algebralab",
-    "physics": "/Physicslab1",
-    "chemistry": "/Chemlab",
-    "molecule_viewer": "/MoleculeViewer",
-    "programming": "/Programming",
-    "flashcards": "/flashcardstudy",
-    # Games
-    "quickquiz": "/quickquiz",
-    "balloon_pop": "/balloonpop",
-    "maze_game": "/maze",
-    "anatomy": "/anatomy",
-}
+
+class QueryRequest(BaseModel):
+    """Request model for educational queries"""
+    query: str
+    thread_id: Optional[str] = None
+    grade_level: Optional[str] = None
+    subject: Optional[str] = None
 
 
 class EducationalAssistant:
-    """Main assistant logic"""
+    """Main assistant using ReAct framework"""
 
     def __init__(self):
         self.sessions = {}
+        self.graph = educational_graph
 
     async def process_message(self, message: str, session_id: str) -> Dict[str, Any]:
-        """Process incoming message and return response"""
-
-        message_lower = message.lower().strip()
-
-        # Check for navigation intent
-        nav_keywords = ["go to", "take me to", "navigate to", "open", "show me"]
-        for keyword in nav_keywords:
-            if keyword in message_lower:
-                # Extract destination
-                destination = message_lower.replace(keyword, "").strip()
-
-                # Find matching route
-                for key, route in NAVIGATION_ROUTES.items():
-                    if key in destination or destination in key:
-                        return {
-                            "type": "answer",
-                            "answer": f"Navigating to {key}...",
-                            "navigate": {
-                                "destination": route,
-                                "friendly_name": key.replace("_", " ").title(),
-                            },
-                        }
-
-                return {
-                    "type": "answer",
-                    "answer": f"I couldn't find '{destination}'. Try: arcade, chemistry, physics, algebra, or other sections.",
-                }
-
-        # Default response for now
-        return {
-            "type": "answer",
-            "question": message,
-            "answer": f"I received: '{message}'. I can help you navigate - try saying 'go to arcade' or 'take me to chemistry'.",
+        """Process message using ReAct agent"""
+        
+        # Create thread ID for state management
+        thread_id = f"session-{session_id}-{uuid.uuid4().hex[:8]}"
+        
+        # Initialize state
+        initial_state = ReActEducationalState(
+            query=message,
+            thread_id=thread_id,
+            session_id=session_id
+        )
+        
+        # Create config for LangGraph
+        config = {
+            "configurable": {
+                "thread_id": thread_id
+            },
+            "recursion_limit": 25
         }
+        
+        try:
+            # Run the graph
+            result = self.graph.invoke(initial_state, config)
+            
+            # Extract response from result
+            if isinstance(result, dict):
+                final_state = ReActEducationalState(**result)
+            else:
+                final_state = result
+            
+            # Build response
+            response = {
+                "type": "answer",
+                "question": message,
+                "answer": final_state.final_response or "I'm processing your request...",
+                "steps": len(final_state.react_trace),
+                "trace": final_state.react_trace[-1] if final_state.react_trace else None
+            }
+            
+            # Add navigation if present
+            if final_state.navigation_target:
+                response["navigate"] = {
+                    "destination": final_state.navigation_target,
+                    "context": final_state.navigation_context
+                }
+            
+            return response
+            
+        except Exception as e:
+            print(f"Error in ReAct processing: {str(e)}")
+            # Fallback to simple response
+            return {
+                "type": "answer", 
+                "question": message,
+                "answer": f"I encountered an issue processing your request: {str(e)}. Please try again.",
+                "error": True
+            }
+    
+    async def process_message_stream(self, message: str, session_id: str):
+        """Process message with streaming ReAct steps"""
+        
+        # Create thread ID for state management
+        thread_id = f"stream-{session_id}-{uuid.uuid4().hex[:8]}"
+        
+        # Initialize state
+        initial_state = ReActEducationalState(
+            query=message,
+            thread_id=thread_id,
+            session_id=session_id
+        )
+        
+        # Create config for LangGraph
+        config = {
+            "configurable": {
+                "thread_id": thread_id
+            },
+            "recursion_limit": 25
+        }
+        
+        try:
+            # Stream the graph execution
+            step_count = 0
+            
+            # Send initial message
+            yield {
+                "type": "start",
+                "message": f"Processing query: '{message}'",
+                "query": message
+            }
+            
+            # Run the graph and stream intermediate states
+            for output in self.graph.stream(initial_state, config):
+                step_count += 1
+                
+                # Extract state from output
+                if isinstance(output, dict):
+                    state = ReActEducationalState(**output)
+                else:
+                    state = output
+                
+                # Stream current step if available
+                if state.react_trace:
+                    current_step = state.react_trace[-1]
+                    yield {
+                        "type": "step",
+                        "step_number": step_count,
+                        "thought": current_step.get("thought", ""),
+                        "action": current_step.get("action", ""),
+                        "action_input": current_step.get("action_input", ""),
+                        "observation": current_step.get("observation", "")
+                    }
+                    
+                    # Small delay to make streaming visible
+                    await asyncio.sleep(0.1)
+                
+                # Check if navigation is found
+                if state.navigation_target:
+                    yield {
+                        "type": "navigation",
+                        "destination": state.navigation_target,
+                        "context": state.navigation_context
+                    }
+                
+                # Check if complete
+                if state.is_complete:
+                    break
+            
+            # Send final response
+            final_result = self.graph.invoke(initial_state, config)
+            if isinstance(final_result, dict):
+                final_state = ReActEducationalState(**final_result)
+            else:
+                final_state = final_result
+            
+            yield {
+                "type": "complete",
+                "answer": final_state.final_response or "Task completed",
+                "steps_total": len(final_state.react_trace),
+                "navigation": {
+                    "destination": final_state.navigation_target,
+                    "context": final_state.navigation_context
+                } if final_state.navigation_target else None
+            }
+            
+        except Exception as e:
+            print(f"Error in streaming ReAct processing: {str(e)}")
+            yield {
+                "type": "error",
+                "message": f"I encountered an issue: {str(e)}. Please try again."
+            }
 
 
 # Create assistant instance
 assistant = EducationalAssistant()
+
+
+@app.post("/api/query")
+async def query_endpoint(request: QueryRequest):
+    """REST API endpoint for testing ReAct agent"""
+    try:
+        # Create a unique session ID
+        session_id = f"api-{uuid.uuid4().hex[:8]}"
+        
+        # Process the query
+        response = await assistant.process_message(request.query, session_id)
+        
+        return response
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/query/stream")
+async def stream_query_endpoint(request: QueryRequest):
+    """Streaming API endpoint for ReAct agent"""
+    async def generate():
+        try:
+            session_id = f"stream-{uuid.uuid4().hex[:8]}"
+            
+            # Stream the processing steps
+            async for step in assistant.process_message_stream(request.query, session_id):
+                yield f"data: {json.dumps(step)}\n\n"
+                
+        except Exception as e:
+            error_data = {"type": "error", "message": str(e)}
+            yield f"data: {json.dumps(error_data)}\n\n"
+    
+    return StreamingResponse(
+        generate(), 
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache", 
+            "Connection": "keep-alive",
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "*"
+        }
+    )
+
+
+@app.get("/api/routes")
+async def get_routes():
+    """Get all available navigation routes with descriptions and categories"""
+    
+    route_descriptions = {
+        # Main sections
+        "home": "Main dashboard and home page",
+        "homepage": "Alternative home page",
+        "qa": "Question and answer section", 
+        "blog": "Educational blog and articles",
+        "chat": "Chat and discussion areas",
+        "profile": "User profile and settings",
+        
+        # Educational Games & Arcade
+        "arcade": "Educational games hub with various learning games",
+        "quickquiz": "Quick quiz games for rapid learning",
+        "balloon_pop": "Fun balloon popping educational game",
+        "maze_game": "Educational maze navigation game",
+        "stack_game": "Stack-based learning game",
+        "games": "General games section",
+        
+        # Chemistry Labs & Tools  
+        "chemistry": "Chemistry laboratory with periodic table",
+        "chemlab": "Advanced chemistry lab experiments",
+        "molecule_viewer": "3D molecular structure visualization",
+        "molecules": "Molecular modeling tools",
+        "nomenclature": "Chemical nomenclature learning game",
+        "acid_base": "Acid-base chemistry simulations",
+        "biochem": "Biochemistry reaction games",
+        "drug_discovery": "Drug discovery learning game",
+        "dosage": "Pharmaceutical dosage calculations",
+        "stereocenters": "Stereochemistry learning game",
+        
+        # Physics Labs
+        "physics": "Physics laboratory and simulations",
+        "physicslab1": "Basic physics experiments",
+        "physicslab2": "Momentum and collision simulations", 
+        "physicslab3": "Wave physics demonstrations",
+        "physicslab4": "Light refraction experiments",
+        "physicslab5": "Wave interference patterns",
+        "momentum": "Momentum physics simulations",
+        "waves": "Wave mechanics demonstrations",
+        "refraction": "Light refraction experiments",
+        "wave_interference": "Wave interference simulations",
+        "kinematics": "Kinematics problem solving",
+        "electrostatics": "Electrostatics simulations",
+        
+        # Math & Algebra
+        "algebra": "Algebra learning tools and practice",
+        "math": "General mathematics section",
+        "mathematics": "Advanced mathematics tools",
+        "calculators": "Mathematical and scientific calculators",
+        "calculator": "Basic calculator tools",
+        "matrix": "Matrix mathematics operations",
+        "matrices": "Advanced matrix calculations",
+        "unit_conversion": "Unit conversion tools",
+        
+        # Programming & Code
+        "programming": "Programming tutorials and exercises",
+        "code_editor": "Online code editing environment",
+        "code": "General coding tools",
+        "coding": "Programming practice area",
+        
+        # Learning & Courses
+        "courses": "Structured learning courses",
+        "interactive_labs": "Hands-on laboratory experiences",
+        "labs": "General laboratory section",
+        "assessments": "Adaptive testing and assessments", 
+        "assessment": "Assessment tools",
+        
+        # Study Tools
+        "flashcards": "Study flashcards and memory tools",
+        "flashcard": "Flashcard study system",
+        "study": "General study tools",
+        "notes": "Community notes sharing",
+        "community_notes": "Collaborative note sharing",
+        
+        # Collaboration Tools
+        "whiteboard": "Digital whiteboard for collaboration",
+        "drawing": "Digital drawing tools",
+        "draw": "Drawing and sketching tools",
+        "private_chat": "Private messaging system",
+        
+        # Biology & Anatomy
+        "anatomy": "Human anatomy exploration tools",
+        "human_anatomy": "Detailed human anatomy study",
+        "biology": "General biology tools",
+        
+        # Machine Learning & AI
+        "ml": "Machine learning visualization and tutorials",
+        "machine_learning": "Advanced ML tools",
+        "ai": "Artificial intelligence tools",
+        "artificial_intelligence": "AI learning resources",
+        
+        # Video Learning  
+        "videos": "Educational video library",
+        "video": "Video learning tools",
+        "lectures": "Video lectures and tutorials",
+        
+        # Advanced Features
+        "usage_dashboard": "Usage statistics and analytics",
+        "dashboard": "Personal dashboard",
+        "leaderboard": "Student leaderboards",
+        "founder_letter": "Message from the founders"
+    }
+    
+    routes_info = {}
+    for key, route in NAVIGATION_ROUTES.items():
+        routes_info[key] = {
+            "route": route,
+            "friendly_name": key.replace("_", " ").title(),
+            "description": route_descriptions.get(key, f"Educational section for {key}"),
+            "category": get_route_category(key)
+        }
+    
+    # Group by category
+    by_category = {}
+    for key, info in routes_info.items():
+        category = info["category"]
+        if category not in by_category:
+            by_category[category] = []
+        by_category[category].append({
+            "key": key,
+            **info
+        })
+    
+    return {
+        "routes": routes_info, 
+        "total": len(routes_info),
+        "by_category": by_category,
+        "categories": list(by_category.keys())
+    }
+
+
+@app.get("/api/test")
+async def test_endpoint():
+    """Simple test endpoint to verify the service is running"""
+    return {
+        "status": "ok",
+        "message": "Educational AI Service with ReAct is running",
+        "features": ["navigation", "react_framework", "websocket", "rest_api", "streaming", "enhanced_routes"]
+    }
 
 
 @app.get("/health")
@@ -129,15 +419,12 @@ async def websocket_endpoint(websocket: WebSocket, username: str):
             data = await websocket.receive_text()
             message_data = json.loads(data)
 
-            # Send processing status
-            await websocket.send_json({"type": "status", "message": "Processing..."})
-
-            # Process the message
+            # Process the message with streaming
             question = message_data.get("question", "")
-            response = await assistant.process_message(question, session_id)
-
-            # Send response
-            await websocket.send_json(response)
+            
+            # Stream the processing steps
+            async for step in assistant.process_message_stream(question, session_id):
+                await websocket.send_json(step)
 
     except WebSocketDisconnect:
         print(f"❌ WebSocket disconnected: {username}")
@@ -171,15 +458,12 @@ async def websocket_endpoint_slash(websocket: WebSocket, username: str):
             data = await websocket.receive_text()
             message_data = json.loads(data)
 
-            # Send processing status
-            await websocket.send_json({"type": "status", "message": "Processing..."})
-
-            # Process the message
+            # Process the message with streaming
             question = message_data.get("question", "")
-            response = await assistant.process_message(question, session_id)
-
-            # Send response
-            await websocket.send_json(response)
+            
+            # Stream the processing steps
+            async for step in assistant.process_message_stream(question, session_id):
+                await websocket.send_json(step)
 
     except WebSocketDisconnect:
         print(f"L WebSocket disconnected: {username}")

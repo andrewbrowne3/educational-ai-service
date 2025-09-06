@@ -44,7 +44,7 @@ class ReActEducationalState(BaseModel):
     navigation_context: Dict[str, Any] = Field(default_factory=dict)
     
     # LLM configuration
-    llm_provider: str = "openai"  # "openai", "anthropic", "local"
+    llm_provider: str = "anthropic"  # "openai", "anthropic", "local"
     model_name: Optional[str] = None
     temperature: float = 0.7
     
