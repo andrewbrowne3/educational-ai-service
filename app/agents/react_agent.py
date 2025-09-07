@@ -458,11 +458,19 @@ def react_step(state: ReActEducationalState) -> ReActEducationalState:
     if hasattr(state, 'session_id') and state.session_id:
         progress_context = f"Session: {state.session_id}, Step: {state.current_step + 1}/{state.max_steps}"
     
+    # Check for whiteboard image data and add context
+    whiteboard_context = ""
+    if hasattr(state, 'whiteboard_image') and state.whiteboard_image:
+        whiteboard_context = "\n\n**IMPORTANT: WHITEBOARD IMAGE DETECTED**\nA whiteboard image has been provided for analysis. You MUST use the ANALYZE_WHITEBOARD action to analyze the visual content (math equations, chemical formulas, physics diagrams, etc.) before proceeding with other actions."
+        # Modify query to ensure whiteboard analysis is prioritized
+        if "analyze" in state.query.lower() and ("whiteboard" in state.query.lower() or "board" in state.query.lower()):
+            state.query = f"{state.query} [WHITEBOARD IMAGE PROVIDED - USE ANALYZE_WHITEBOARD ACTION]"
+    
     # Generate ReAct response with enhanced context
     react_chain = REACT_TEMPLATE | llm | StrOutputParser()
     response = react_chain.invoke({
         "query": state.query,
-        "context": context or "No previous context",
+        "context": (context or "No previous context") + whiteboard_context,
         "progress": progress_context or "Starting new educational interaction"
     })
     
