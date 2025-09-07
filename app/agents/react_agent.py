@@ -1,6 +1,6 @@
 """
 ReAct Agent implementation for Educational AI Service
-Simplified version focusing on navigation functionality
+Enhanced with vision analysis capabilities for whiteboard content
 """
 import os
 import re
@@ -14,6 +14,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.state import ReActEducationalState
+from app.tools.vision_tools import WhiteboardVisionTool, SubjectSpecificAnalyzer
 
 
 # Complete navigation routes from React app
@@ -151,8 +152,9 @@ Available Actions:
 4. **QUIZ**: Generate practice questions or quiz content on specific topics
 5. **RESEARCH**: Look up and synthesize information about educational topics
 6. **GUIDE**: Provide step-by-step tutorials or learning pathways
-7. **ANSWER**: Provide direct answers to simple questions
-8. **FINISH**: Complete the interaction when task is fully resolved
+7. **ANALYZE_WHITEBOARD**: Analyze whiteboard images for STEM content (math equations, chemical formulas, physics diagrams, etc.)
+8. **ANSWER**: Provide direct answers to simple questions
+9. **FINISH**: Complete the interaction when task is fully resolved
 
 **Action Guidelines:**
 - Use NAVIGATE when user wants to go to specific platform features or tools
@@ -161,6 +163,7 @@ Available Actions:
 - Use QUIZ to create practice questions, test knowledge, or generate learning exercises  
 - Use RESEARCH for complex topics requiring information gathering and synthesis
 - Use GUIDE for multi-step processes, tutorials, or learning pathways
+- Use ANALYZE_WHITEBOARD when user has whiteboard content or images to analyze for STEM subjects
 - Use ANSWER for simple, direct questions that don't need elaborate reasoning
 - Use FINISH when the user's request has been fully addressed
 
@@ -389,6 +392,39 @@ def execute_action(state: ReActEducationalState, action: str, action_input: str)
         guide += "Phase 4: Assessment and mastery verification"
         return guide
     
+    elif action == "ANALYZE_WHITEBOARD":
+        # Vision analysis for whiteboard content
+        vision_tool = WhiteboardVisionTool(provider=state.llm_provider)
+        
+        # Check if we have image data in state
+        if hasattr(state, 'whiteboard_image') and state.whiteboard_image:
+            result = vision_tool.analyze_whiteboard(state.whiteboard_image)
+            
+            if result["success"]:
+                analysis = result["analysis"]
+                response = f"Whiteboard Analysis Complete:\n\n"
+                response += f"Subject: {analysis['subject'].title()}\n"
+                response += f"Topic: {analysis['topic']}\n\n"
+                response += f"Detailed Analysis:\n{analysis['full_analysis']}\n"
+                
+                # Store analysis in state for future reference
+                if hasattr(state, 'vision_analysis'):
+                    state.vision_analysis = analysis
+                
+                # Suggest navigation based on subject
+                if analysis['subject'] == 'chemistry':
+                    response += "\n\nYou might want to explore the Chemistry Lab for more practice!"
+                elif analysis['subject'] == 'physics':
+                    response += "\n\nCheck out the Physics Labs for interactive simulations!"
+                elif analysis['subject'] == 'mathematics':
+                    response += "\n\nTry the Algebra Labs for step-by-step problem solving!"
+                
+                return response
+            else:
+                return f"Vision analysis failed: {result.get('error', 'Unknown error')}"
+        else:
+            return "No whiteboard image provided. Please share an image to analyze."
+    
     elif action == "ANSWER":
         return f"Direct Response: {action_input}"
     
@@ -397,7 +433,7 @@ def execute_action(state: ReActEducationalState, action: str, action_input: str)
         return "Educational interaction completed successfully"
     
     else:
-        return f"Unknown action: {action}. Available actions: NAVIGATE, EXPLAIN, SOLVE, QUIZ, RESEARCH, GUIDE, ANSWER, FINISH"
+        return f"Unknown action: {action}. Available actions: NAVIGATE, EXPLAIN, SOLVE, QUIZ, RESEARCH, GUIDE, ANALYZE_WHITEBOARD, ANSWER, FINISH"
 
 
 def react_step(state: ReActEducationalState) -> ReActEducationalState:

@@ -47,8 +47,8 @@ class EducationalAssistant:
         self.sessions = {}
         self.graph = educational_graph
 
-    async def process_message(self, message: str, session_id: str) -> Dict[str, Any]:
-        """Process message using ReAct agent"""
+    async def process_message(self, message: str, session_id: str, image_data: Optional[str] = None) -> Dict[str, Any]:
+        """Process message using ReAct agent with optional whiteboard image"""
         
         # Create thread ID for state management
         thread_id = f"session-{session_id}-{uuid.uuid4().hex[:8]}"
@@ -57,7 +57,8 @@ class EducationalAssistant:
         initial_state = ReActEducationalState(
             query=message,
             thread_id=thread_id,
-            session_id=session_id
+            session_id=session_id,
+            whiteboard_image=image_data  # Add image data if provided
         )
         
         # Create config for LangGraph
@@ -106,8 +107,8 @@ class EducationalAssistant:
                 "error": True
             }
     
-    async def process_message_stream(self, message: str, session_id: str):
-        """Process message with streaming ReAct steps"""
+    async def process_message_stream(self, message: str, session_id: str, image_data: Optional[str] = None):
+        """Process message with streaming ReAct steps and optional whiteboard image"""
         
         # Create thread ID for state management
         thread_id = f"stream-{session_id}-{uuid.uuid4().hex[:8]}"
@@ -116,7 +117,8 @@ class EducationalAssistant:
         initial_state = ReActEducationalState(
             query=message,
             thread_id=thread_id,
-            session_id=session_id
+            session_id=session_id,
+            whiteboard_image=image_data  # Add image data if provided
         )
         
         # Create config for LangGraph
@@ -421,9 +423,10 @@ async def websocket_endpoint(websocket: WebSocket, username: str):
 
             # Process the message with streaming
             question = message_data.get("question", "")
+            image_data = message_data.get("whiteboard_image", None)  # Extract image if provided
             
-            # Stream the processing steps
-            async for step in assistant.process_message_stream(question, session_id):
+            # Stream the processing steps (with image if provided)
+            async for step in assistant.process_message_stream(question, session_id, image_data):
                 await websocket.send_json(step)
 
     except WebSocketDisconnect:
@@ -460,9 +463,10 @@ async def websocket_endpoint_slash(websocket: WebSocket, username: str):
 
             # Process the message with streaming
             question = message_data.get("question", "")
+            image_data = message_data.get("whiteboard_image", None)  # Extract image if provided
             
-            # Stream the processing steps
-            async for step in assistant.process_message_stream(question, session_id):
+            # Stream the processing steps (with image if provided)
+            async for step in assistant.process_message_stream(question, session_id, image_data):
                 await websocket.send_json(step)
 
     except WebSocketDisconnect:

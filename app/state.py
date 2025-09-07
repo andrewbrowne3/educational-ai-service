@@ -43,6 +43,11 @@ class ReActEducationalState(BaseModel):
     navigation_target: Optional[str] = None
     navigation_context: Dict[str, Any] = Field(default_factory=dict)
     
+    # Vision analysis support for whiteboard
+    whiteboard_image: Optional[str] = None  # Base64 encoded image data
+    vision_analysis: Optional[Dict[str, Any]] = None  # Analysis results from vision tool
+    active_agent: str = "navigation"  # navigation | vision | multi-modal
+    
     # LLM configuration
     llm_provider: str = "anthropic"  # "openai", "anthropic", "local"
     model_name: Optional[str] = None
