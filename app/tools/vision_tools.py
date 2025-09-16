@@ -39,9 +39,25 @@ class WhiteboardVisionTool:
                 max_tokens=4096
             )
     
+    def analyze_whiteboard_binary(self, image_bytes: bytes) -> Dict[str, Any]:
+        """
+        Analyze whiteboard image from binary data for STEM content (gRPC beta)
+        
+        Args:
+            image_bytes: Raw binary image data (PNG/JPEG)
+            
+        Returns:
+            Dictionary containing analysis results
+        """
+        # Convert bytes to base64 for LLM API
+        image_data = base64.b64encode(image_bytes).decode('utf-8')
+        
+        # Use existing analysis logic
+        return self._analyze_with_base64(image_data)
+    
     def analyze_whiteboard(self, image_data: str) -> Dict[str, Any]:
         """
-        Analyze whiteboard image for STEM content
+        Analyze whiteboard image for STEM content (legacy WebSocket method)
         
         Args:
             image_data: Base64 encoded image data or data URL
@@ -54,6 +70,18 @@ class WhiteboardVisionTool:
             # Extract base64 data from data URL
             image_data = image_data.split(",")[1]
         
+        return self._analyze_with_base64(image_data)
+    
+    def _analyze_with_base64(self, image_data: str) -> Dict[str, Any]:
+        """
+        Shared analysis logic for base64 image data
+        
+        Args:
+            image_data: Base64 encoded image data
+            
+        Returns:
+            Dictionary containing analysis results
+        """
         # Create vision prompt for STEM analysis
         system_prompt = """You are an expert STEM educator analyzing whiteboard content.
         Identify and analyze any mathematical equations, chemical formulas, physics diagrams, 

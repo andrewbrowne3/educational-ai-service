@@ -44,9 +44,10 @@ class ReActEducationalState(BaseModel):
     navigation_context: Dict[str, Any] = Field(default_factory=dict)
     
     # Vision analysis support for whiteboard
-    whiteboard_image: Optional[str] = None  # Base64 encoded image data
+    whiteboard_image: Optional[str] = None  # Base64 encoded image data (legacy/WebSocket)
+    whiteboard_image_binary: Optional[bytes] = None  # Binary image data (gRPC beta)
     vision_analysis: Optional[Dict[str, Any]] = None  # Analysis results from vision tool
-    active_agent: str = "navigation"  # navigation | vision | multi-modal
+    active_agent: str = "navigation"  # navigation | vision | multi-modal | grpc_beta
     
     # LLM configuration
     llm_provider: str = "anthropic"  # "openai", "anthropic", "local"

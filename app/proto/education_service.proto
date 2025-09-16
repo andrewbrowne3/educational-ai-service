@@ -1,0 +1,104 @@
+syntax = "proto3";
+
+package education_service;
+
+// Educational Analysis Service
+service EducationalAnalysisService {
+    // Analyze whiteboard image with binary data
+    rpc AnalyzeImage(ImageAnalysisRequest) returns (AnalysisResponse);
+    
+    // Stream ReAct agent steps during analysis
+    rpc StreamAnalyzeImage(ImageAnalysisRequest) returns (stream StreamingAnalysisResponse);
+    
+    // Navigate to platform sections
+    rpc NavigateToSection(NavigationRequest) returns (NavigationResponse);
+    
+    // Health check
+    rpc HealthCheck(HealthRequest) returns (HealthResponse);
+}
+
+// Request for image analysis
+message ImageAnalysisRequest {
+    bytes image_data = 1;  // Raw binary image data (PNG/JPEG)
+    string query = 2;      // User's question about the image
+    string session_id = 3; // Session identifier
+    string grade_level = 4; // Optional grade level context
+    string subject = 5;     // Optional subject hint (math, chemistry, physics, etc.)
+    AnalysisOptions options = 6; // Analysis configuration
+}
+
+// Analysis configuration options
+message AnalysisOptions {
+    string llm_provider = 1;  // "anthropic" or "openai"
+    string model_name = 2;    // Specific model to use
+    float temperature = 3;    // LLM temperature setting
+    bool enable_streaming = 4; // Enable step-by-step streaming
+    int32 max_steps = 5;      // Maximum ReAct steps
+}
+
+// Response for image analysis
+message AnalysisResponse {
+    bool success = 1;
+    string analysis = 2;           // Complete analysis text
+    string subject = 3;            // Detected subject
+    string topic = 4;              // Specific topic
+    repeated string content_types = 5; // equation, diagram, formula, etc.
+    string final_response = 6;     // ReAct agent final response
+    int32 steps_taken = 7;         // Number of ReAct steps
+    NavigationSuggestion navigation = 8; // Suggested platform navigation
+    string error_message = 9;      // Error details if success = false
+}
+
+// Streaming response for real-time analysis
+message StreamingAnalysisResponse {
+    enum ResponseType {
+        STEP = 0;      // ReAct step update
+        COMPLETE = 1;  // Analysis complete
+        ERROR = 2;     // Error occurred
+        NAVIGATION = 3; // Navigation suggestion
+    }
+    
+    ResponseType type = 1;
+    int32 step_number = 2;
+    string thought = 3;       // ReAct thought
+    string action = 4;        // ReAct action
+    string action_input = 5;  // Action input
+    string observation = 6;   // Action observation
+    string final_answer = 7;  // Final response (for COMPLETE type)
+    NavigationSuggestion navigation = 8; // Navigation (for NAVIGATION type)
+    string error_message = 9; // Error details (for ERROR type)
+}
+
+// Navigation request
+message NavigationRequest {
+    string destination = 1;   // Where user wants to go
+    string session_id = 2;    // Session identifier
+}
+
+// Navigation response
+message NavigationResponse {
+    bool success = 1;
+    string route = 2;         // Platform route path
+    string friendly_name = 3; // Human-readable name
+    string category = 4;      // Route category
+    string message = 5;       // Response message
+    repeated string suggestions = 6; // Alternative suggestions if not found
+}
+
+// Navigation suggestion from analysis
+message NavigationSuggestion {
+    string route = 1;
+    string friendly_name = 2;
+    string category = 3;
+    string reason = 4; // Why this navigation is suggested
+}
+
+// Health check messages
+message HealthRequest {}
+
+message HealthResponse {
+    bool healthy = 1;
+    string service_name = 2;
+    string version = 3;
+    map<string, string> status = 4;
+}
