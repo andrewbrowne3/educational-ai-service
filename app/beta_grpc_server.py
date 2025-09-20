@@ -212,6 +212,126 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                 error_message=f"Streaming analysis failed: {str(e)}"
             )
 
+    def StreamChat(self, request: education_service_pb2.ChatRequest,
+                   context) -> Iterator[education_service_pb2.ChatResponse]:
+        """Stream chat responses without requiring images (text-only)"""
+        try:
+            logger.info(f"Received streaming chat request: session={request.session_id}, query='{request.query}'")
+
+            # Create thread ID for state management
+            thread_id = f"grpc-chat-{request.session_id}-{uuid.uuid4().hex[:8]}"
+
+            # Initialize state for text-only chat (no image)
+            initial_state = ReActEducationalState(
+                query=request.query,
+                thread_id=thread_id,
+                session_id=request.session_id,
+                active_agent="grpc_beta",
+                grade_level=request.grade_level or "intermediate",
+                subject=request.subject or None,
+                # Chat configuration
+                llm_provider=request.options.llm_provider if request.options else "anthropic",
+                model_name=request.options.model_name if request.options else None,
+                temperature=request.options.temperature if request.options else 0.7,
+                max_steps=request.options.max_steps if request.options else 50,
+                # No image data for chat
+                whiteboard_image_binary=None,
+                vision_analysis=None
+            )
+
+            # Store session state
+            self.sessions[thread_id] = initial_state
+
+            # Configuration for the agent
+            config = {"configurable": {"thread_id": thread_id}}
+
+            # Stream the ReAct agent execution
+            for state_update in self.beta_graph.stream(initial_state, config):
+                if isinstance(state_update, dict):
+                    # Get the agent key and state
+                    agent_key = list(state_update.keys())[0] if state_update else "beta_agent"
+                    state_data = state_update.get(agent_key, state_update)
+
+                    # Convert to ReActEducationalState if it's a dict
+                    if isinstance(state_data, dict):
+                        state = ReActEducationalState(**state_data)
+                    else:
+                        state = state_data
+
+                    # Send ReAct step updates
+                    if state.thoughts and len(state.thoughts) > len(initial_state.thoughts):
+                        latest_thought = state.thoughts[-1]
+                        yield education_service_pb2.ChatResponse(
+                            type=education_service_pb2.ChatResponse.THOUGHT,
+                            step_number=len(state.thoughts),
+                            content=latest_thought
+                        )
+
+                    if state.actions and len(state.actions) > len(initial_state.actions):
+                        latest_action = state.actions[-1]
+                        yield education_service_pb2.ChatResponse(
+                            type=education_service_pb2.ChatResponse.ACTION,
+                            step_number=len(state.actions),
+                            action=latest_action,
+                            content=f"Taking action: {latest_action}"
+                        )
+
+                    if state.observations and len(state.observations) > len(initial_state.observations):
+                        latest_observation = state.observations[-1]
+                        yield education_service_pb2.ChatResponse(
+                            type=education_service_pb2.ChatResponse.OBSERVATION,
+                            step_number=len(state.observations),
+                            content=latest_observation
+                        )
+
+                    # Send navigation if available
+                    if state.navigation_target:
+                        navigation_suggestion = education_service_pb2.NavigationSuggestion(
+                            route=state.navigation_target,
+                            friendly_name=state.navigation_context.get("friendly_name", "") if state.navigation_context else "",
+                            category=state.navigation_context.get("category", "") if state.navigation_context else "",
+                            reason="Agent suggested navigation"
+                        )
+                        yield education_service_pb2.ChatResponse(
+                            type=education_service_pb2.ChatResponse.NAVIGATION,
+                            navigation=navigation_suggestion,
+                            content=f"Navigating to {state.navigation_target}"
+                        )
+
+                    # Update our reference state
+                    initial_state = state
+
+                    # Check if complete
+                    if state.is_complete:
+                        break
+
+            # Send final response
+            final_result = self.beta_graph.invoke(initial_state, config)
+            if isinstance(final_result, dict):
+                agent_key = list(final_result.keys())[0] if final_result else "beta_agent"
+                final_state_data = final_result.get(agent_key, final_result)
+                if isinstance(final_state_data, dict):
+                    final_state = ReActEducationalState(**final_state_data)
+                else:
+                    final_state = final_state_data
+            else:
+                final_state = final_result
+
+            yield education_service_pb2.ChatResponse(
+                type=education_service_pb2.ChatResponse.COMPLETE,
+                final_answer=final_state.final_response or "Chat completed",
+                content=final_state.final_response or "Chat completed"
+            )
+
+            logger.info(f"Chat streaming completed for session: {request.session_id}")
+
+        except Exception as e:
+            logger.error(f"Error in StreamChat: {str(e)}")
+            yield education_service_pb2.ChatResponse(
+                type=education_service_pb2.ChatResponse.ERROR,
+                error_message=f"Chat streaming failed: {str(e)}"
+            )
+
     def NavigateToSection(self, request: education_service_pb2.NavigationRequest, 
                          context) -> education_service_pb2.NavigationResponse:
         """Navigate to platform sections"""

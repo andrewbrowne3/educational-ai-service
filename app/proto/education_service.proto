@@ -6,13 +6,16 @@ package education_service;
 service EducationalAnalysisService {
     // Analyze whiteboard image with binary data
     rpc AnalyzeImage(ImageAnalysisRequest) returns (AnalysisResponse);
-    
+
     // Stream ReAct agent steps during analysis
     rpc StreamAnalyzeImage(ImageAnalysisRequest) returns (stream StreamingAnalysisResponse);
-    
+
+    // Stream chat responses without requiring images
+    rpc StreamChat(ChatRequest) returns (stream ChatResponse);
+
     // Navigate to platform sections
     rpc NavigateToSection(NavigationRequest) returns (NavigationResponse);
-    
+
     // Health check
     rpc HealthCheck(HealthRequest) returns (HealthResponse);
 }
@@ -91,6 +94,43 @@ message NavigationSuggestion {
     string friendly_name = 2;
     string category = 3;
     string reason = 4; // Why this navigation is suggested
+}
+
+// Chat streaming messages (no image required)
+message ChatRequest {
+    string query = 1;           // User's query
+    string session_id = 2;      // Session identifier
+    string grade_level = 3;     // Optional grade level
+    string subject = 4;         // Optional subject context
+    ChatOptions options = 5;    // Chat configuration
+}
+
+message ChatOptions {
+    string llm_provider = 1;   // "anthropic" or "openai"
+    string model_name = 2;      // Specific model to use
+    float temperature = 3;      // LLM temperature
+    int32 max_steps = 4;        // Maximum ReAct steps
+    bool enable_navigation = 5; // Enable navigation suggestions
+}
+
+message ChatResponse {
+    enum ResponseType {
+        THOUGHT = 0;        // ReAct thought step
+        ACTION = 1;         // ReAct action step
+        OBSERVATION = 2;    // ReAct observation
+        NAVIGATION = 3;     // Navigation command
+        COMPLETE = 4;       // Final response
+        ERROR = 5;          // Error occurred
+    }
+
+    ResponseType type = 1;
+    int32 step_number = 2;
+    string content = 3;            // Main content of the response
+    string action = 4;             // Action being taken (for ACTION type)
+    string action_input = 5;       // Input to the action
+    NavigationSuggestion navigation = 6;  // Navigation details (for NAVIGATION type)
+    string final_answer = 7;       // Final response (for COMPLETE type)
+    string error_message = 8;      // Error details (for ERROR type)
 }
 
 // Health check messages
