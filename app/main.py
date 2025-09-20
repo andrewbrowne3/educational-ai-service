@@ -20,16 +20,15 @@ from app.agents.react_agent import educational_graph, NAVIGATION_ROUTES, get_rou
 
 app = FastAPI(title="Educational AI Service with ReAct")
 
-# CORS is handled by nginx in production
-# For local development without nginx, uncomment the following:
-# from fastapi.middleware.cors import CORSMiddleware
-# app.add_middleware(
-#     CORSMiddleware,
-#     allow_origins=["*"],
-#     allow_credentials=True,
-#     allow_methods=["*"],
-#     allow_headers=["*"],
-# )
+# Enable CORS for streaming support (nginx CORS alone doesn't handle streaming well)
+from fastapi.middleware.cors import CORSMiddleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class QueryRequest(BaseModel):
@@ -66,7 +65,7 @@ class EducationalAssistant:
             "configurable": {
                 "thread_id": thread_id
             },
-            "recursion_limit": 25
+            "recursion_limit": 50  # Increased from 25 to handle complex queries
         }
         
         try:
@@ -88,11 +87,28 @@ class EducationalAssistant:
                 "trace": final_state.react_trace[-1] if final_state.react_trace else None
             }
             
-            # Add navigation if present
+            # Enhanced response with navigation and educational workflow info
             if final_state.navigation_target:
                 response["navigate"] = {
                     "destination": final_state.navigation_target,
                     "context": final_state.navigation_context
+                }
+
+            # Add educational workflow information
+            if hasattr(final_state, 'workflow_stage'):
+                response["workflow"] = {
+                    "stage": final_state.workflow_stage,
+                    "educational_mode": getattr(final_state, 'educational_mode', 'explain'),
+                    "sections_completed": getattr(final_state, 'sections_completed', 0),
+                    "sections_needed": getattr(final_state, 'content_sections_needed', 3),
+                    "learning_path_complete": getattr(final_state, 'learning_path_complete', False)
+                }
+
+            # Add smart navigation suggestions if available
+            if hasattr(final_state, 'navigation_suggestions') and final_state.navigation_suggestions:
+                response["smart_navigation"] = {
+                    "suggestions": final_state.navigation_suggestions,
+                    "active": getattr(final_state, 'smart_navigation_active', False)
                 }
             
             return response
@@ -126,7 +142,7 @@ class EducationalAssistant:
             "configurable": {
                 "thread_id": thread_id
             },
-            "recursion_limit": 25
+            "recursion_limit": 50  # Increased from 25 to handle complex queries
         }
         
         try:
@@ -165,12 +181,31 @@ class EducationalAssistant:
                     # Small delay to make streaming visible
                     await asyncio.sleep(0.1)
                 
-                # Check if navigation is found
+                # Enhanced streaming for navigation and educational workflows
                 if state.navigation_target:
                     yield {
                         "type": "navigation",
                         "destination": state.navigation_target,
                         "context": state.navigation_context
+                    }
+
+                # Stream educational workflow progress
+                if hasattr(state, 'workflow_stage'):
+                    yield {
+                        "type": "workflow_progress",
+                        "stage": state.workflow_stage,
+                        "educational_mode": getattr(state, 'educational_mode', 'explain'),
+                        "sections_completed": getattr(state, 'sections_completed', 0),
+                        "sections_needed": getattr(state, 'content_sections_needed', 3),
+                        "progress_percentage": round((getattr(state, 'sections_completed', 0) / getattr(state, 'content_sections_needed', 3)) * 100, 1)
+                    }
+
+                # Stream smart navigation suggestions
+                if hasattr(state, 'navigation_suggestions') and state.navigation_suggestions:
+                    yield {
+                        "type": "smart_navigation",
+                        "suggestions": state.navigation_suggestions,
+                        "active": getattr(state, 'smart_navigation_active', False)
                     }
                 
                 # Check if complete
@@ -184,15 +219,39 @@ class EducationalAssistant:
             else:
                 final_state = final_result
             
-            yield {
+            # Enhanced final response with all workflow information
+            final_data = {
                 "type": "complete",
                 "answer": final_state.final_response or "Task completed",
                 "steps_total": len(final_state.react_trace),
-                "navigation": {
+                "educational_mode": getattr(final_state, 'educational_mode', 'explain')
+            }
+
+            # Add navigation info if present (PRESERVED)
+            if final_state.navigation_target:
+                final_data["navigation"] = {
                     "destination": final_state.navigation_target,
                     "context": final_state.navigation_context
-                } if final_state.navigation_target else None
-            }
+                }
+
+            # Add workflow completion info
+            if hasattr(final_state, 'workflow_stage'):
+                final_data["workflow"] = {
+                    "stage": final_state.workflow_stage,
+                    "sections_completed": getattr(final_state, 'sections_completed', 0),
+                    "sections_needed": getattr(final_state, 'content_sections_needed', 3),
+                    "learning_path_complete": getattr(final_state, 'learning_path_complete', False),
+                    "compiled_content_available": bool(getattr(final_state, 'compiled_explanation', ''))
+                }
+
+            # Add smart navigation suggestions
+            if hasattr(final_state, 'navigation_suggestions') and final_state.navigation_suggestions:
+                final_data["smart_navigation"] = {
+                    "suggestions": final_state.navigation_suggestions,
+                    "active": getattr(final_state, 'smart_navigation_active', False)
+                }
+
+            yield final_data
             
         except Exception as e:
             print(f"Error in streaming ReAct processing: {str(e)}")

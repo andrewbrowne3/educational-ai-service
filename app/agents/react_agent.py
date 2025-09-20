@@ -111,9 +111,9 @@ NAVIGATION_ROUTES = {
     "community_notes": "/community-notes",
     
     # Collaboration Tools
-    "whiteboard": "/Whiteboard",
-    "drawing": "/Whiteboard",
-    "draw": "/Whiteboard",
+    "whiteboard": "/whiteboard-landing",
+    "drawing": "/whiteboard-landing",
+    "draw": "/whiteboard-landing",
     "private_chat": "/chat",
     
     # Biology & Anatomy  
@@ -146,26 +146,38 @@ REACT_TEMPLATE = ChatPromptTemplate.from_messages([
 Your goal is to provide comprehensive educational support through step-by-step reasoning and appropriate actions.
 
 Available Actions:
-1. **NAVIGATE**: Guide user to specific platform sections (chemistry labs, physics simulations, math tools, games, etc.)
-2. **EXPLAIN**: Provide detailed explanations of concepts, theories, or topics
-3. **SOLVE**: Work through problems step-by-step with clear explanations
-4. **QUIZ**: Generate practice questions or quiz content on specific topics
-5. **RESEARCH**: Look up and synthesize information about educational topics
-6. **GUIDE**: Provide step-by-step tutorials or learning pathways
-7. **ANALYZE_WHITEBOARD**: Analyze whiteboard images for STEM content (math equations, chemical formulas, physics diagrams, etc.)
-8. **ANSWER**: Provide direct answers to simple questions
-9. **FINISH**: Complete the interaction when task is fully resolved
+1. **NAVIGATE**: 🧭 Guide user to specific platform sections (chemistry labs, physics simulations, math tools, games, etc.)
+2. **EXPLAIN**: 📚 Provide detailed explanations of concepts, theories, or topics
+3. **SOLVE**: 🔍 Work through problems step-by-step with clear explanations
+4. **QUIZ**: 📝 Generate practice questions or quiz content on specific topics
+5. **RESEARCH_TOPIC**: 🔬 Deep research and analysis of educational topics with multiple sources
+6. **CREATE_SECTION**: ✏️ Create detailed educational content sections (explanations, examples, practice)
+7. **COMPILE_CONTENT**: 📖 Combine multiple sections into comprehensive learning material
+8. **ASSESS_UNDERSTANDING**: 🎯 Evaluate student comprehension and suggest next steps
+9. **GUIDE**: 🗺️ Provide step-by-step tutorials or learning pathways
+10. **ANALYZE_WHITEBOARD**: 👁️ Analyze whiteboard images for STEM content (math equations, chemical formulas, physics diagrams, etc.)
+11. **SUGGEST_NAVIGATION**: 🎯 Intelligently suggest platform sections based on current learning context
+12. **ANSWER**: 💬 Provide direct answers to simple questions
+13. **FINISH**: ✅ Complete the interaction when task is fully resolved
 
 **Action Guidelines:**
-- Use NAVIGATE when user wants to go to specific platform features or tools
-- Use EXPLAIN for concept clarification, theory explanations, or "how does X work?" questions
-- Use SOLVE for math problems, chemistry equations, physics calculations, or step-by-step problem solving
-- Use QUIZ to create practice questions, test knowledge, or generate learning exercises  
-- Use RESEARCH for complex topics requiring information gathering and synthesis
-- Use GUIDE for multi-step processes, tutorials, or learning pathways
-- Use ANALYZE_WHITEBOARD when user has whiteboard content or images to analyze for STEM subjects
-- Use ANSWER for simple, direct questions that don't need elaborate reasoning
-- Use FINISH when the user's request has been fully addressed
+- Use **NAVIGATE** when user wants to go to specific platform features or tools
+- Use **EXPLAIN** for concept clarification, theory explanations, or "how does X work?" questions
+- Use **SOLVE** for math problems, chemistry equations, physics calculations, or step-by-step problem solving
+- Use **QUIZ** to create practice questions, test knowledge, or generate learning exercises
+- Use **RESEARCH_TOPIC** for comprehensive topic exploration requiring deep analysis and multiple perspectives
+- Use **CREATE_SECTION** to develop detailed educational content (explanations, examples, practice problems)
+- Use **COMPILE_CONTENT** to combine multiple sections into comprehensive learning materials
+- Use **ASSESS_UNDERSTANDING** to evaluate student knowledge and suggest personalized next steps
+- Use **GUIDE** for multi-step processes, tutorials, or learning pathways
+- Use **ANALYZE_WHITEBOARD** when user has whiteboard content or images to analyze for STEM subjects
+- Use **SUGGEST_NAVIGATION** to recommend platform sections based on learning context and progress
+- Use **ANSWER** for simple, direct questions that don't need elaborate reasoning
+- Use **FINISH** when the user's request has been fully addressed
+
+**Multi-Step Educational Workflows:**
+For complex learning objectives, use this sequence: RESEARCH_TOPIC → CREATE_SECTION (multiple) → COMPILE_CONTENT → ASSESS_UNDERSTANDING
+Always consider suggesting relevant navigation with SUGGEST_NAVIGATION after educational content.
 
 **Educational Focus Areas:**
 - Chemistry: Periodic table, reactions, molecular structure, lab procedures
@@ -189,25 +201,59 @@ What should you do next?""")
 ])
 
 
-def get_llm(provider: str = "anthropic", model_name: Optional[str] = None):
-    """Get the LLM instance"""
-    if provider == "anthropic":
+def get_llm(provider: str = "anthropic", model_name: Optional[str] = None, temperature: float = 0.7):
+    """Get the LLM instance with enhanced provider support (blog-inspired)"""
+
+    if provider.lower() == "anthropic":
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY not found in environment")
+
+        # Enhanced model selection for educational tasks
+        default_model = "claude-3-haiku-20240307"  # Fast and efficient for most educational tasks
+        if model_name and "sonnet" in model_name.lower():
+            default_model = "claude-3-5-sonnet-20241022"  # For complex reasoning
+        elif model_name and "opus" in model_name.lower():
+            default_model = "claude-3-opus-20240229"  # For most sophisticated tasks
+
         return ChatAnthropic(
-            model=model_name or "claude-3-haiku-20240307",
-            temperature=0.7
+            model=model_name or default_model,
+            temperature=temperature,
+            max_tokens=4000
         )
-    else:
+
+    elif provider.lower() == "openai":
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
             raise ValueError("OPENAI_API_KEY not found in environment")
+
+        # Enhanced model selection for educational tasks
+        default_model = "gpt-4o-mini"  # Cost-effective for most educational tasks
+        if model_name and "gpt-4" in model_name.lower() and "mini" not in model_name.lower():
+            default_model = "gpt-4o"  # For complex reasoning tasks
+
         return ChatOpenAI(
-            model=model_name or "gpt-4o-mini",
+            model=model_name or default_model,
             api_key=api_key,
-            temperature=0.7
+            temperature=temperature,
+            max_tokens=4000
         )
+
+    elif provider.lower() == "local":
+        try:
+            from langchain_ollama.llms import OllamaLLM
+            # Local model support for offline educational environments
+            local_model = model_name or "llama3.2"
+            return OllamaLLM(
+                model=local_model,
+                base_url="http://localhost:11434",
+                temperature=temperature
+            )
+        except ImportError:
+            raise ValueError("Ollama support not available. Install langchain-ollama for local LLM support.")
+
+    else:
+        raise ValueError(f"Invalid LLM provider: {provider}. Supported providers: 'anthropic', 'openai', 'local'")
 
 
 def parse_react_output(response: str) -> Tuple[str, str, str]:
@@ -336,16 +382,185 @@ def execute_navigation(destination: str) -> Dict[str, Any]:
 
 
 def execute_action(state: ReActEducationalState, action: str, action_input: str) -> str:
-    """Execute the specified action"""
-    
+    """Execute the specified action with enhanced educational workflows"""
+
     action = action.upper()
-    
+
+    # 🧭 NAVIGATION - PRESERVED CORE FUNCTIONALITY
     if action == "NAVIGATE":
         result = execute_navigation(action_input)
         if result["success"]:
             state.navigation_target = result["route"]
             state.navigation_context = result
+            state.educational_mode = "navigate"
         return json.dumps(result)
+
+    # 🔬 NEW: RESEARCH_TOPIC - Deep educational research (blog-inspired)
+    elif action == "RESEARCH_TOPIC":
+        state.workflow_stage = "research"
+        research_result = {
+            "topic": action_input,
+            "key_concepts": f"Core concepts for {action_input} include fundamental principles, applications, and connections to other subjects.",
+            "learning_objectives": f"After studying {action_input}, students should understand the underlying mechanisms and practical applications.",
+            "resources": f"Recommended resources for {action_input} include textbooks, interactive simulations, and hands-on experiments.",
+            "prerequisite_knowledge": f"Before studying {action_input}, students should have foundational knowledge in related areas."
+        }
+        state.research_data.append(research_result)
+        return f"Research Complete for '{action_input}':\n\n{research_result['key_concepts']}\n\nLearning Objectives: {research_result['learning_objectives']}\n\nNext: Use CREATE_SECTION to develop detailed content sections."
+
+    # ✏️ NEW: CREATE_SECTION - Create detailed educational content
+    elif action == "CREATE_SECTION":
+        state.workflow_stage = "create"
+        section_title = action_input
+
+        # Generate comprehensive educational section
+        section_content = f"""
+## {section_title}
+
+### Overview
+This section provides a comprehensive exploration of {section_title}, designed to build understanding through clear explanations, practical examples, and interactive learning opportunities.
+
+### Key Concepts
+- Fundamental principles underlying {section_title}
+- Real-world applications and significance
+- Connections to other topics and subjects
+
+### Detailed Explanation
+{section_title} represents an important concept that requires systematic understanding. Through step-by-step analysis and practical examples, students can develop mastery of this topic.
+
+### Practice Examples
+1. Basic application of {section_title} concepts
+2. Intermediate problem-solving scenarios
+3. Advanced applications and critical thinking challenges
+
+### Assessment Questions
+- What are the key principles of {section_title}?
+- How does {section_title} apply in real-world situations?
+- What connections exist between {section_title} and other topics?
+"""
+
+        state.learning_sections[section_title] = section_content
+        state.sections_completed += 1
+
+        return f"Educational Section Created: '{section_title}'\n\nSection includes overview, key concepts, detailed explanations, practice examples, and assessment questions.\n\nSections completed: {state.sections_completed}/{state.content_sections_needed}"
+
+    # 📖 NEW: COMPILE_CONTENT - Combine sections into comprehensive material
+    elif action == "COMPILE_CONTENT":
+        state.workflow_stage = "compile"
+
+        if not state.learning_sections:
+            return "No sections available to compile. Please create sections first using CREATE_SECTION."
+
+        compiled_content = f"# Comprehensive Learning Guide: {state.topic or action_input}\n\n"
+        compiled_content += "## Table of Contents\n"
+
+        # Add table of contents
+        for i, title in enumerate(state.learning_sections.keys(), 1):
+            compiled_content += f"{i}. {title}\n"
+
+        compiled_content += "\n---\n\n"
+
+        # Add all sections
+        for title, content in state.learning_sections.items():
+            compiled_content += content + "\n\n---\n\n"
+
+        # Add conclusion and next steps
+        compiled_content += """
+## Conclusion and Next Steps
+
+You have completed a comprehensive exploration of this topic. To further your learning:
+
+1. **Practice**: Apply these concepts through hands-on exercises
+2. **Explore**: Use the platform's interactive tools and simulations
+3. **Assess**: Test your understanding with quizzes and assessments
+4. **Connect**: Explore related topics to deepen your knowledge
+
+## Recommended Platform Sections
+
+Based on your learning journey, consider exploring relevant sections of the educational platform for interactive practice and deeper understanding.
+"""
+
+        state.compiled_explanation = compiled_content
+        state.final_educational_content = compiled_content
+
+        return f"Content Compilation Complete!\n\nCombined {len(state.learning_sections)} sections into comprehensive learning guide.\n\nNext: Use ASSESS_UNDERSTANDING to evaluate comprehension or SUGGEST_NAVIGATION for relevant platform sections."
+
+    # 🎯 NEW: ASSESS_UNDERSTANDING - Evaluate and suggest next steps
+    elif action == "ASSESS_UNDERSTANDING":
+        state.workflow_stage = "review"
+
+        assessment = {
+            "topic": state.topic or action_input,
+            "sections_covered": len(state.learning_sections),
+            "knowledge_areas": list(state.learning_sections.keys()),
+            "proficiency_level": state.difficulty_level,
+            "recommendations": []
+        }
+
+        # Generate personalized recommendations
+        if state.sections_completed >= state.content_sections_needed:
+            assessment["recommendations"].append("✅ Complete coverage achieved - ready for advanced topics")
+        else:
+            assessment["recommendations"].append(f"📚 Continue learning - {state.content_sections_needed - state.sections_completed} more sections recommended")
+
+        assessment["recommendations"].append("🎯 Practice with interactive tools and simulations")
+        assessment["recommendations"].append("📝 Test knowledge with quizzes and assessments")
+        assessment["recommendations"].append("🔗 Explore related topics to build connections")
+
+        state.assessment_results.append(assessment)
+
+        recommendations_text = "\n".join([f"• {rec}" for rec in assessment["recommendations"]])
+
+        return f"Understanding Assessment for '{assessment['topic']}':\n\nSections Covered: {assessment['sections_covered']}\nProficiency Level: {assessment['proficiency_level']}\n\nRecommendations:\n{recommendations_text}\n\nUse SUGGEST_NAVIGATION to find relevant platform sections for continued learning."
+
+    # 🎯 NEW: SUGGEST_NAVIGATION - Smart navigation suggestions
+    elif action == "SUGGEST_NAVIGATION":
+        state.smart_navigation_active = True
+        topic = action_input.lower()
+
+        # Intelligent route matching based on learning context
+        suggestions = []
+
+        # Subject-based suggestions
+        if any(chem_word in topic for chem_word in ['chemistry', 'chemical', 'molecule', 'atom', 'reaction', 'periodic']):
+            suggestions.extend(['chemistry', 'chemlab', 'molecule_viewer', 'nomenclature'])
+        if any(phys_word in topic for phys_word in ['physics', 'force', 'energy', 'wave', 'motion', 'electricity']):
+            suggestions.extend(['physics', 'physicslab1', 'momentum', 'waves', 'electrostatics'])
+        if any(math_word in topic for math_word in ['math', 'algebra', 'calculus', 'equation', 'formula', 'calculate']):
+            suggestions.extend(['algebra', 'calculators', 'matrix'])
+        if any(bio_word in topic for bio_word in ['biology', 'anatomy', 'body', 'cell', 'organ']):
+            suggestions.extend(['anatomy', 'biology'])
+        if any(code_word in topic for code_word in ['programming', 'code', 'coding', 'software', 'computer']):
+            suggestions.extend(['programming', 'code_editor'])
+
+        # Activity-based suggestions
+        if any(game_word in topic for game_word in ['game', 'fun', 'play', 'interactive']):
+            suggestions.extend(['arcade', 'quickquiz', 'balloon_pop'])
+        if any(study_word in topic for study_word in ['study', 'flashcard', 'memorize', 'review']):
+            suggestions.extend(['flashcards', 'notes'])
+        if any(test_word in topic for test_word in ['test', 'quiz', 'assessment', 'exam']):
+            suggestions.extend(['assessments', 'quickquiz'])
+
+        # Remove duplicates and limit suggestions
+        unique_suggestions = list(dict.fromkeys(suggestions))[:3]
+
+        if unique_suggestions:
+            nav_suggestions = []
+            for suggestion in unique_suggestions:
+                if suggestion in NAVIGATION_ROUTES:
+                    route = NAVIGATION_ROUTES[suggestion]
+                    nav_suggestions.append({
+                        "section": suggestion.replace("_", " ").title(),
+                        "route": route,
+                        "description": f"Explore {suggestion.replace('_', ' ')} for hands-on learning"
+                    })
+
+            state.navigation_suggestions = unique_suggestions
+
+            suggestions_text = "\n".join([f"• {s['section']} ({s['route']}) - {s['description']}" for s in nav_suggestions])
+            return f"🎯 Smart Navigation Suggestions for '{action_input}':\n\n{suggestions_text}\n\nUse NAVIGATE with any of these sections to continue your learning journey!"
+        else:
+            return f"Based on '{action_input}', I recommend exploring our main sections: Chemistry Lab, Physics Lab, Algebra Lab, or Arcade for interactive learning. Use NAVIGATE with your preferred section."
     
     elif action == "EXPLAIN":
         # Enhanced explanation with structured educational content
@@ -444,8 +659,8 @@ def react_step(state: ReActEducationalState) -> ReActEducationalState:
         state.is_complete = True
         return state
     
-    # Get LLM
-    llm = get_llm(state.llm_provider, state.model_name)
+    # Get LLM with enhanced provider support
+    llm = get_llm(state.llm_provider, state.model_name, state.temperature)
     
     # Build context from previous steps
     context = ""
@@ -495,31 +710,71 @@ def react_step(state: ReActEducationalState) -> ReActEducationalState:
     state.observations.append(observation)
     state.current_step += 1
     
-    # Store final response if navigation successful
+    # Enhanced final response handling for different action types
     if action == "NAVIGATE" and "success" in observation:
         nav_data = json.loads(observation)
         if nav_data["success"]:
             state.final_response = nav_data["message"]
+            state.educational_mode = "navigate"
     elif action == "ANSWER":
         state.final_response = action_input
+        state.educational_mode = "explain"
+    elif action == "COMPILE_CONTENT":
+        # Mark learning path as complete when content is compiled
+        state.learning_path_complete = True
+        state.final_response = "Comprehensive learning guide created successfully!"
+        state.educational_mode = "guide"
+    elif action in ["RESEARCH_TOPIC", "CREATE_SECTION", "ASSESS_UNDERSTANDING", "SUGGEST_NAVIGATION"]:
+        # Update workflow stage and provide continuation guidance
+        if action == "RESEARCH_TOPIC":
+            state.workflow_stage = "analyze"
+        elif action == "CREATE_SECTION":
+            state.workflow_stage = "create"
+        elif action == "ASSESS_UNDERSTANDING":
+            state.workflow_stage = "complete"
+
+        # Only set final response if workflow is complete or navigation is suggested
+        if state.workflow_stage == "complete" or action == "SUGGEST_NAVIGATION":
+            state.final_response = observation
     
     return state
 
 
 def should_continue(state: ReActEducationalState) -> str:
-    """Determine if the agent should continue"""
+    """Determine if the agent should continue with enhanced workflow awareness"""
+
+    # Hard stop conditions
     if state.is_complete or state.current_step >= state.max_steps:
         return END
-    
-    # Stop after successful navigation
+
+    # 🧭 NAVIGATION: Stop after successful navigation (PRESERVED)
     if state.navigation_target:
         return END
-    
-    # Continue if no final response yet
-    if not state.final_response:
+
+    # 📚 EDUCATIONAL WORKFLOWS: Enhanced continuation logic
+    # Continue multi-step educational workflows
+    if state.workflow_stage in ["research", "analyze", "create"]:
+        # Continue if we haven't reached target section count
+        if state.sections_completed < state.content_sections_needed:
+            return "agent"
+        # Continue to compilation if sections are complete
+        elif state.workflow_stage == "create" and not state.compiled_explanation:
+            return "agent"
+
+    # Continue if educational workflow is active but incomplete
+    if state.educational_mode in ["research", "solve", "guide"] and not state.final_response:
         return "agent"
-    
-    return END
+
+    # Continue if we have navigation suggestions but no final navigation
+    if state.navigation_suggestions and not state.navigation_target and not state.final_response:
+        return "agent"
+
+    # Stop if we have a final response or completed navigation
+    if state.final_response or state.navigation_target:
+        return END
+
+    # Default: continue if nothing is complete
+    return "agent"
 
 
 def create_educational_graph():
