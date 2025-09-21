@@ -19,23 +19,37 @@ from app.agents.react_agent import (
     NAVIGATION_ROUTES, get_route_category, find_similar_routes,
     execute_navigation, get_llm, parse_react_output
 )
+from app.agents.enhanced_react_agent import (
+    enhanced_react_agent, execute_enhanced_educational_action,
+    build_enhanced_educational_context, generate_educational_progress_message
+)
 
 
-# Enhanced ReAct prompt for gRPC beta agent
+# Enhanced ReAct prompt for gRPC beta agent with sophisticated reasoning
 BETA_REACT_TEMPLATE = ChatPromptTemplate.from_messages([
-    ("system", """You are an expert educational assistant using the ReAct (Reasoning and Acting) framework with enhanced binary image processing capabilities.
-Your goal is to provide comprehensive educational support through step-by-step reasoning and appropriate actions.
+    ("system", """You are an expert educational assistant using the ReAct (Reasoning and Acting) framework with enhanced binary image processing capabilities and sophisticated reasoning patterns.
 
-Available Actions:
-1. **NAVIGATE**: Guide user to specific platform sections (chemistry labs, physics simulations, math tools, games, etc.)
-2. **EXPLAIN**: Provide detailed explanations of concepts, theories, or topics
-3. **SOLVE**: Work through problems step-by-step with clear explanations
-4. **QUIZ**: Generate practice questions or quiz content on specific topics
-5. **RESEARCH**: Look up and synthesize information about educational topics
-6. **GUIDE**: Provide step-by-step tutorials or learning pathways
-7. **ANALYZE_WHITEBOARD_BINARY**: Analyze binary whiteboard images for STEM content (optimized for gRPC)
-8. **ANSWER**: Provide direct answers to simple questions
-9. **FINISH**: Complete the interaction when task is fully resolved
+Your goal is to provide comprehensive educational support through deep step-by-step reasoning and appropriate actions.
+
+ENHANCED EDUCATIONAL ACTIONS:
+1. **RESEARCH_CONCEPT**: Deep dive research into educational concepts with prerequisite analysis
+2. **EXPLAIN_STEP_BY_STEP**: Break down complex concepts into progressive learning steps
+3. **GENERATE_EXAMPLES**: Create relevant examples, analogies, and real-world applications
+4. **SOLVE_PROBLEM**: Work through mathematical/scientific problems with complete reasoning
+5. **ASSESS_UNDERSTANDING**: Check comprehension and create practice questions
+6. **ANALYZE_WHITEBOARD_BINARY**: Analyze binary whiteboard images for STEM content (optimized for gRPC)
+7. **NAVIGATE**: Guide user to specific platform sections for hands-on practice
+8. **CALCULATE**: Perform calculations with educational context and explanations
+9. **COMPILE_EXPLANATION**: Combine all learning components into comprehensive explanation
+10. **FINISH**: Complete the educational process
+
+LEGACY ACTIONS (preserved for compatibility):
+- **EXPLAIN**: Provide detailed explanations (maps to EXPLAIN_STEP_BY_STEP)
+- **SOLVE**: Work through problems (maps to SOLVE_PROBLEM)  
+- **QUIZ**: Generate practice questions (maps to ASSESS_UNDERSTANDING)
+- **RESEARCH**: Look up information (maps to RESEARCH_CONCEPT)
+- **GUIDE**: Provide tutorials (maps to EXPLAIN_STEP_BY_STEP)
+- **ANSWER**: Provide direct answers (maps to EXPLAIN_STEP_BY_STEP)
 
 **gRPC Beta Features:**
 - Binary image processing with zero base64 overhead
@@ -198,27 +212,48 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
         return f"Unknown action: {action}. Available actions: NAVIGATE, EXPLAIN, SOLVE, QUIZ, RESEARCH, GUIDE, ANALYZE_WHITEBOARD_BINARY, ANSWER, FINISH"
 
 
-def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
-    """Execute one step of the beta gRPC ReAct agent"""
+def map_legacy_to_enhanced_action(action: str) -> str:
+    """Map legacy actions to enhanced educational actions for backward compatibility"""
+    action_mapping = {
+        "EXPLAIN": "EXPLAIN_STEP_BY_STEP",
+        "SOLVE": "SOLVE_PROBLEM", 
+        "QUIZ": "ASSESS_UNDERSTANDING",
+        "RESEARCH": "RESEARCH_CONCEPT",
+        "GUIDE": "EXPLAIN_STEP_BY_STEP",
+        "ANSWER": "EXPLAIN_STEP_BY_STEP",
+        "CALCULATE": "CALCULATE",
+        "NAVIGATE": "NAVIGATE",
+        "ANALYZE_WHITEBOARD_BINARY": "VISION_ANALYZE",
+        "FINISH": "FINISH"
+    }
     
-    # Check if we should finish
-    if state.current_step >= state.max_steps - 1:
+    return action_mapping.get(action, action)
+
+
+def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
+    """Execute one step of the enhanced beta gRPC ReAct agent with sophisticated reasoning"""
+    
+    # Check if we should finish using enhanced completion logic
+    if (state.current_step >= state.max_steps - 1 or 
+        state.learning_path_complete or 
+        (state.compiled_explanation and len(state.action_history) > 3)):
         state.is_complete = True
+        if not state.final_response and state.compiled_explanation:
+            state.final_response = state.compiled_explanation
         return state
     
-    # Get LLM
-    llm = get_llm(state.llm_provider, state.model_name)
+    # Get LLM with enhanced configuration
+    llm = get_llm(state.llm_provider, state.model_name, state.temperature)
     
-    # Build context from previous steps
-    context = ""
-    if state.react_trace:
-        recent = state.react_trace[-2:]
-        context = "\n".join([f"Previous: {s['action']} - {s['observation'][:50]}..." for s in recent])
+    # Build enhanced educational context using sophisticated patterns
+    context = build_enhanced_educational_context(state)
     
-    # Build rich context for better reasoning
-    progress_context = ""
+    # Generate educational progress message
+    progress_context = generate_educational_progress_message(state)
+    
+    # Add gRPC-specific context
     if hasattr(state, 'session_id') and state.session_id:
-        progress_context = f"gRPC Beta Session: {state.session_id}, Step: {state.current_step + 1}/{state.max_steps}"
+        progress_context += f" | gRPC Beta Session: {state.session_id}"
     
     # Check for binary image data and add context
     has_image_data = "No"
@@ -245,8 +280,17 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     # Parse response
     thought, action, action_input = parse_react_output(response)
     
-    # Execute action with beta optimizations
-    observation = execute_beta_action(state, action, action_input)
+    # Map legacy actions to enhanced actions for backward compatibility
+    enhanced_action = map_legacy_to_enhanced_action(action)
+    
+    # Execute action with enhanced reasoning and beta optimizations
+    if enhanced_action in ["RESEARCH_CONCEPT", "EXPLAIN_STEP_BY_STEP", "GENERATE_EXAMPLES", 
+                          "SOLVE_PROBLEM", "ASSESS_UNDERSTANDING", "COMPILE_EXPLANATION"]:
+        # Use enhanced educational action execution for sophisticated reasoning
+        observation = execute_enhanced_educational_action(state, enhanced_action, action_input, llm)
+    else:
+        # Use existing beta action execution for gRPC-specific actions
+        observation = execute_beta_action(state, action, action_input)
     
     # Store in trace
     step_record = {
@@ -263,6 +307,23 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     state.actions.append(action)
     state.observations.append(observation)
     state.current_step += 1
+    
+    # Enhanced state tracking for sophisticated reasoning
+    state.current_action = enhanced_action
+    if not hasattr(state, 'action_history'):
+        state.action_history = []
+    state.action_history.append(enhanced_action)
+    
+    # Store in learning_steps for educational progression tracking
+    if not hasattr(state, 'learning_steps'):
+        state.learning_steps = []
+    state.learning_steps.append({
+        "step": state.current_step,
+        "action": enhanced_action,
+        "content": observation,
+        "educational_focus": action_input,
+        "agent_type": "grpc_beta_enhanced"
+    })
     state.active_agent = "grpc_beta"
     
     # Store final response if navigation successful

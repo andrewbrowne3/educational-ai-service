@@ -65,7 +65,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                 "configurable": {
                     "thread_id": thread_id
                 },
-                "recursion_limit": 25
+                "recursion_limit": 50
             }
             
             # Run the beta graph
@@ -138,7 +138,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                 "configurable": {
                     "thread_id": thread_id
                 },
-                "recursion_limit": 25
+                "recursion_limit": 50
             }
             
             # Stream the graph execution
@@ -243,7 +243,10 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
             self.sessions[thread_id] = initial_state
 
             # Configuration for the agent
-            config = {"configurable": {"thread_id": thread_id}}
+            config = {
+                "configurable": {"thread_id": thread_id},
+                "recursion_limit": 50
+            }
 
             # Stream the ReAct agent execution
             for state_update in self.beta_graph.stream(initial_state, config):
@@ -258,8 +261,8 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                     else:
                         state = state_data
 
-                    # Send ReAct step updates
-                    if state.thoughts and len(state.thoughts) > len(initial_state.thoughts):
+                    # Send ReAct step updates - with safe attribute access
+                    if hasattr(state, 'thoughts') and state.thoughts and hasattr(initial_state, 'thoughts') and len(state.thoughts) > len(initial_state.thoughts):
                         latest_thought = state.thoughts[-1]
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.THOUGHT,
@@ -267,7 +270,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                             content=latest_thought
                         )
 
-                    if state.actions and len(state.actions) > len(initial_state.actions):
+                    if hasattr(state, 'actions') and state.actions and hasattr(initial_state, 'actions') and len(state.actions) > len(initial_state.actions):
                         latest_action = state.actions[-1]
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.ACTION,
@@ -276,7 +279,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                             content=f"Taking action: {latest_action}"
                         )
 
-                    if state.observations and len(state.observations) > len(initial_state.observations):
+                    if hasattr(state, 'observations') and state.observations and hasattr(initial_state, 'observations') and len(state.observations) > len(initial_state.observations):
                         latest_observation = state.observations[-1]
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.OBSERVATION,
@@ -285,11 +288,12 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                         )
 
                     # Send navigation if available
-                    if state.navigation_target:
+                    if hasattr(state, 'navigation_target') and state.navigation_target:
+                        navigation_context = getattr(state, 'navigation_context', {}) or {}
                         navigation_suggestion = education_service_pb2.NavigationSuggestion(
                             route=state.navigation_target,
-                            friendly_name=state.navigation_context.get("friendly_name", "") if state.navigation_context else "",
-                            category=state.navigation_context.get("category", "") if state.navigation_context else "",
+                            friendly_name=navigation_context.get("friendly_name", ""),
+                            category=navigation_context.get("category", ""),
                             reason="Agent suggested navigation"
                         )
                         yield education_service_pb2.ChatResponse(
@@ -302,7 +306,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                     initial_state = state
 
                     # Check if complete
-                    if state.is_complete:
+                    if hasattr(state, 'is_complete') and state.is_complete:
                         break
 
             # Send final response
@@ -317,10 +321,18 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
             else:
                 final_state = final_result
 
+            # Safely extract final response
+            if hasattr(final_state, 'final_response') and final_state.final_response:
+                final_answer = final_state.final_response
+            elif isinstance(final_state, str):
+                final_answer = final_state
+            else:
+                final_answer = "Chat completed"
+
             yield education_service_pb2.ChatResponse(
                 type=education_service_pb2.ChatResponse.COMPLETE,
-                final_answer=final_state.final_response or "Chat completed",
-                content=final_state.final_response or "Chat completed"
+                final_answer=final_answer,
+                content=final_answer
             )
 
             logger.info(f"Chat streaming completed for session: {request.session_id}")
