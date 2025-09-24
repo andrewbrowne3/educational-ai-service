@@ -57,8 +57,16 @@ LEGACY ACTIONS (preserved for compatibility):
 - Enhanced streaming capabilities
 - Improved performance for large image datasets
 
+**Navigation Query Recognition:**
+IMMEDIATELY use NAVIGATE action for any of these query patterns:
+- "navigate to [section]", "go to [section]", "take me to [section]"
+- "show me [section]", "open [section]", "I want to see [section]"
+- "whiteboard", "drawing", "chemistry lab", "physics", "math tools", etc.
+- "navigate home", "go home", "take me home"
+- Any request to access platform features, tools, or sections
+
 **Action Guidelines:**
-- Use NAVIGATE when user wants to go to specific platform features or tools
+- Use NAVIGATE when user wants to go to specific platform features or tools (e.g., "navigate to whiteboard", "go to chemistry lab", "take me home")
 - Use EXPLAIN for concept clarification, theory explanations, or "how does X work?" questions
 - Use SOLVE for math problems, chemistry equations, physics calculations, or step-by-step problem solving
 - Use QUIZ to create practice questions, test knowledge, or generate learning exercises  
@@ -279,7 +287,14 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     
     # Parse response
     thought, action, action_input = parse_react_output(response)
-    
+
+    # Debug logging for navigation queries
+    if "navigat" in state.query.lower() or "whiteboard" in state.query.lower() or "go to" in state.query.lower() or "home" in state.query.lower():
+        print(f"🧭 BETA NAVIGATION DEBUG - Query: '{state.query}'")
+        print(f"🧭 BETA NAVIGATION DEBUG - Chosen Action: '{action}'")
+        print(f"🧭 BETA NAVIGATION DEBUG - Action Input: '{action_input}'")
+        print(f"🧭 BETA NAVIGATION DEBUG - Thought: '{thought}'")
+
     # Map legacy actions to enhanced actions for backward compatibility
     enhanced_action = map_legacy_to_enhanced_action(action)
     

@@ -296,6 +296,9 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                             category=navigation_context.get("category", ""),
                             reason="Agent suggested navigation"
                         )
+
+                        logger.info(f"🧭 NAVIGATION RESPONSE: Sending navigation suggestion - route: {state.navigation_target}, friendly_name: {navigation_context.get('friendly_name', '')}")
+
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.NAVIGATION,
                             navigation=navigation_suggestion,
