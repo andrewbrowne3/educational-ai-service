@@ -281,10 +281,22 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
 
                     if state.observations and len(state.observations) > len(initial_state.observations):
                         latest_observation = state.observations[-1]
+
+                        # Check for chemical image data in current state
+                        chemical_image_data = b""
+                        if hasattr(state, 'chemical_image_base64') and state.chemical_image_base64:
+                            # Convert base64 to bytes for protobuf
+                            import base64
+                            try:
+                                chemical_image_data = base64.b64decode(state.chemical_image_base64)
+                            except Exception as e:
+                                logger.warning(f"Failed to decode chemical image data: {e}")
+
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.OBSERVATION,
                             step_number=len(state.observations),
-                            content=latest_observation
+                            content=latest_observation,
+                            image_data=chemical_image_data
                         )
 
                     # Send navigation if available
@@ -328,10 +340,21 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
             else:
                 final_answer = "Chat completed"
 
+            # Check for chemical image data in final state
+            chemical_image_data = b""
+            if hasattr(final_state, 'chemical_image_base64') and final_state.chemical_image_base64:
+                # Convert base64 to bytes for protobuf
+                import base64
+                try:
+                    chemical_image_data = base64.b64decode(final_state.chemical_image_base64)
+                except Exception as e:
+                    logger.warning(f"Failed to decode chemical image data: {e}")
+
             yield education_service_pb2.ChatResponse(
                 type=education_service_pb2.ChatResponse.COMPLETE,
                 final_answer=final_answer,
-                content=final_answer
+                content=final_answer,
+                image_data=chemical_image_data
             )
 
             logger.info(f"Chat streaming completed for session: {request.session_id}")

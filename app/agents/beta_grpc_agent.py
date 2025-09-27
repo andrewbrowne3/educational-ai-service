@@ -310,6 +310,11 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
             result = chemical_tools.get_molecule_from_name_with_image(action_input)
 
             if result.get("success"):
+                # Store chemical image data in state for streaming
+                if result.get('image_base64'):
+                    state.chemical_image_base64 = result['image_base64']
+                    state.chemical_analysis_data = result
+
                 response = f"Chemical Analysis: {action_input}\n\n"
                 response += f"SMILES: {result.get('smiles', 'Unknown')}\n"
                 response += f"Structure image available: {'Yes' if result.get('image_base64') else 'No'}\n"
@@ -344,6 +349,11 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
             result = chemical_tools.convert_smiles_to_image(action_input, output_format="base64")
 
             if result.get("success"):
+                # Store chemical image data in state for streaming
+                if result.get('image_base64'):
+                    state.chemical_image_base64 = result['image_base64']
+                    state.chemical_analysis_data = result
+
                 response = f"SMILES to Structure Conversion: {action_input}\n\n"
                 response += "Successfully generated molecular structure image.\n"
                 response += f"Format: {result.get('format', 'PNG')}\n"
@@ -371,6 +381,11 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                 result = chemical_tools.identify_chemical_in_whiteboard(state.whiteboard_image_binary)
 
                 if result.get("success"):
+                    # Store chemical image data in state for streaming if generated
+                    if result.get('image_base64'):
+                        state.chemical_image_base64 = result['image_base64']
+                        state.chemical_analysis_data = result
+
                     response = "Chemical Structure Identification:\n\n"
                     response += f"Identified as: {result.get('identified_as', 'Unknown')}\n"
                     response += f"SMILES: {result.get('smiles', 'Unknown')}\n"

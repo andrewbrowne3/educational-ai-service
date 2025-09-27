@@ -97,6 +97,11 @@ class ReActEducationalState(BaseModel):
     whiteboard_image: Optional[str] = None  # Base64 encoded image data (legacy/WebSocket)
     whiteboard_image_binary: Optional[bytes] = None  # Binary image data (gRPC beta)
     vision_analysis: Optional[Dict[str, Any]] = None  # Analysis results from vision tool
+
+    # Chemical structure analysis support
+    chemical_image_base64: Optional[str] = None  # Base64 encoded chemical structure image
+    chemical_analysis_data: Optional[Dict[str, Any]] = None  # Chemical analysis results
+
     active_agent: str = "navigation"  # navigation | vision | multi-modal | grpc_beta
     
     # LLM configuration

@@ -126,6 +126,7 @@ message ChatResponse {
     string final_answer = 5;              // Final response (for COMPLETE type)
     NavigationSuggestion navigation = 6;  // Navigation (for NAVIGATION type)
     string error_message = 7;             // Error details (for ERROR type)
+    bytes image_data = 8;                 // Base64-encoded image data for chemical structures
 }
 
 // Health check messages
