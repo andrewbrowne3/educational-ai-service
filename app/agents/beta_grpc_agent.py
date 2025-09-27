@@ -68,7 +68,10 @@ def is_simple_query(query: str) -> bool:
         "speed of light", "boiling point of water", "freezing point",
         "pi", "value of pi", "square root of",
         # Simple definitions (single concept)
-        "definition of", "meaning of", "what does", "who is", "when did", "where is"
+        "definition of", "meaning of", "what does", "who is", "when did", "where is",
+        # Chemical structure requests (should complete after generating image)
+        "show me the structure", "structure of", "molecular structure", "convert smiles",
+        "what does", "look like", "display the structure", "generate structure"
     ]
 
     # Check for simple indicators (but exclude complex educational content)
@@ -336,6 +339,11 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                     for suggestion in nav_suggestions:
                         response += f"• {suggestion.get('route', '')}: {suggestion.get('reason', '')}\n"
 
+                # Complete immediately for simple chemical structure requests
+                if is_simple_query(state.query):
+                    state.is_complete = True
+                    state.final_response = response
+
                 return response
             else:
                 return f"Could not analyze molecule '{action_input}': {result.get('error', 'Unknown error')}"
@@ -366,6 +374,11 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                     "category": "chemistry",
                     "reason": "View 3D molecular structure"
                 }
+
+                # Complete immediately for simple SMILES conversion requests
+                if is_simple_query(state.query):
+                    state.is_complete = True
+                    state.final_response = response
 
                 return response
             else:
