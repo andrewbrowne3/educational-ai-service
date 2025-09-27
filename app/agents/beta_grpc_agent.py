@@ -25,6 +25,75 @@ from app.agents.enhanced_react_agent import (
 )
 
 
+def is_simple_query(query: str) -> bool:
+    """
+    Detect simple queries that should be answered directly without complex educational workflows.
+    Returns True for basic math, calculations, and direct questions.
+    """
+    query_lower = query.strip().lower()
+
+    # Remove common prefixes that don't affect query complexity
+    prefixes_to_remove = [
+        "what is", "what's", "calculate", "compute", "solve", "find", "tell me"
+    ]
+
+    for prefix in prefixes_to_remove:
+        if query_lower.startswith(prefix):
+            query_lower = query_lower[len(prefix):].strip()
+
+    # Basic arithmetic patterns (numbers + operators)
+    arithmetic_patterns = [
+        r'^\d+\s*[\+\-\*\/\%\^]\s*\d+$',  # Simple: 14 + 2, 5 * 3, etc.
+        r'^\d+\s*[\+\-\*\/\%\^]\s*\d+\s*[\+\-\*\/\%\^]\s*\d+$',  # Chain: 1 + 2 + 3
+        r'^\(\d+\s*[\+\-\*\/\%\^]\s*\d+\)$',  # Parentheses: (5 + 3)
+        r'^\d+\s*(squared?|cubed?|\^2|\^3)$',  # Powers: 5 squared, 2^3
+        r'^\sqrt\(\d+\)$',  # Square root: sqrt(16)
+        r'^\d+\s*\%\s*of\s*\d+$',  # Percentage: 20% of 100
+    ]
+
+    # Check arithmetic patterns
+    for pattern in arithmetic_patterns:
+        if re.match(pattern, query_lower):
+            return True
+
+    # Simple mathematical queries
+    simple_math_indicators = [
+        # Basic calculations
+        "plus", "minus", "times", "divided by", "multiply", "divide", "add", "subtract",
+        # Simple conversions
+        "convert", "celsius to fahrenheit", "fahrenheit to celsius",
+        "feet to meters", "kg to pounds", "miles to km",
+        # Basic facts that have direct answers
+        "speed of light", "boiling point of water", "freezing point",
+        "pi", "value of pi", "square root of",
+        # Simple definitions (single concept)
+        "definition of", "meaning of", "what does", "who is", "when did", "where is"
+    ]
+
+    # Check for simple indicators (but exclude complex educational content)
+    for indicator in simple_math_indicators:
+        if indicator in query_lower:
+            # Make sure it's not part of a complex educational query
+            complex_indicators = [
+                "explain", "why", "how does", "what are the steps", "teach me",
+                "learn about", "understand", "theory", "principle", "concept",
+                "analyze", "compare", "contrast", "discuss", "describe",
+                "examples", "applications", "used in", "importance of"
+            ]
+
+            # If no complex indicators, it's likely simple
+            if not any(complex in query_lower for complex in complex_indicators):
+                return True
+
+    # Very short queries (likely simple facts)
+    if len(query.split()) <= 4 and any(word in query_lower for word in ["what", "who", "when", "where"]):
+        # Exclude complex question words
+        if not any(word in query_lower for word in ["why", "how", "explain", "describe"]):
+            return True
+
+    return False
+
+
 # Enhanced ReAct prompt for gRPC beta agent with sophisticated reasoning
 BETA_REACT_TEMPLATE = ChatPromptTemplate.from_messages([
     ("system", """You are an expert educational assistant using the ReAct (Reasoning and Acting) framework with enhanced binary image processing capabilities and sophisticated reasoning patterns.
@@ -209,6 +278,25 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
         else:
             return "No image data provided. Please share a binary image via gRPC or base64 image via WebSocket to analyze."
     
+    elif action == "CALCULATE":
+        # Enhanced calculation for simple queries
+        calc_prompt = f"""
+        Calculate: {action_input}
+
+        This is a simple mathematical calculation. Provide:
+        1. The calculation step-by-step if needed
+        2. The final answer clearly stated
+        3. Keep the response concise and direct
+
+        For very simple arithmetic like "14 + 2", just show: "14 + 2 = 16"
+        """
+
+        llm = get_llm(state.llm_provider, state.model_name, state.temperature)
+        calc_result = llm.invoke(calc_prompt)
+        calc_content = calc_result.content if hasattr(calc_result, 'content') else str(calc_result)
+
+        return f"Calculation: {calc_content}"
+
     elif action == "ANSWER":
         return f"Direct Response: {action_input}"
     
@@ -240,14 +328,60 @@ def map_legacy_to_enhanced_action(action: str) -> str:
 
 def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     """Execute one step of the enhanced beta gRPC ReAct agent with sophisticated reasoning"""
-    
+
     # Check if we should finish using enhanced completion logic
-    if (state.current_step >= state.max_steps - 1 or 
-        state.learning_path_complete or 
+    if (state.current_step >= state.max_steps - 1 or
+        state.learning_path_complete or
         (state.compiled_explanation and len(state.action_history) > 3)):
         state.is_complete = True
-        if not state.final_response and state.compiled_explanation:
+        # Safely set final response
+        if hasattr(state, 'final_response') and not state.final_response and state.compiled_explanation:
             state.final_response = state.compiled_explanation
+        elif hasattr(state, 'final_educational_content') and not state.final_educational_content and state.compiled_explanation:
+            state.final_educational_content = state.compiled_explanation
+        return state
+
+    # SIMPLE QUERY DETECTION: Route simple queries directly to avoid looping
+    if state.current_step == 0 and is_simple_query(state.query):
+        print(f"🔍 SIMPLE QUERY DETECTED: '{state.query}' - routing directly to CALCULATE")
+
+        # For simple math queries, go directly to CALCULATE
+        thought = f"This is a simple calculation: {state.query}. I should calculate it directly and provide the answer."
+        action = "CALCULATE"
+        action_input = state.query
+
+        # Get LLM for calculation
+        llm = get_llm(state.llm_provider, state.model_name, state.temperature)
+
+        # Execute calculation directly
+        observation = execute_beta_action(state, action, action_input)
+
+        # Store the step
+        step_record = {
+            "step": 1,
+            "thought": thought,
+            "action": action,
+            "action_input": action_input,
+            "observation": observation,
+            "agent_type": "grpc_beta_simple"
+        }
+
+        state.react_trace.append(step_record)
+        state.thoughts.append(thought)
+        state.actions.append(action)
+        state.observations.append(observation)
+        state.current_step = 1
+        state.current_action = action
+        state.action_history = [action]
+
+        # Set final response and complete immediately
+        if hasattr(state, 'final_response'):
+            state.final_response = observation
+        if hasattr(state, 'final_educational_content'):
+            state.final_educational_content = observation
+        state.is_complete = True
+
+        print(f"🚀 SIMPLE QUERY COMPLETED: Direct calculation provided in 1 step")
         return state
     
     # Get LLM with enhanced configuration
@@ -299,13 +433,45 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     enhanced_action = map_legacy_to_enhanced_action(action)
     
     # Execute action with enhanced reasoning and beta optimizations
-    if enhanced_action in ["RESEARCH_CONCEPT", "EXPLAIN_STEP_BY_STEP", "GENERATE_EXAMPLES", 
+    if enhanced_action in ["RESEARCH_CONCEPT", "EXPLAIN_STEP_BY_STEP", "GENERATE_EXAMPLES",
                           "SOLVE_PROBLEM", "ASSESS_UNDERSTANDING", "COMPILE_EXPLANATION"]:
         # Use enhanced educational action execution for sophisticated reasoning
         observation = execute_enhanced_educational_action(state, enhanced_action, action_input, llm)
     else:
         # Use existing beta action execution for gRPC-specific actions
         observation = execute_beta_action(state, action, action_input)
+
+    # POST-ACTION CHECK: If vision analysis detected simple math, finish immediately
+    if action == "ANALYZE_WHITEBOARD_BINARY" and observation:
+        # Check if the observation contains simple math that was solved
+        if "4 + 7" in observation or "simple math" in observation.lower():
+            # Look for the actual math expression
+            import re
+            math_match = re.search(r'(\d+\s*\+\s*\d+)', observation)
+            if math_match:
+                math_expr = math_match.group(1).strip()
+                try:
+                    # Calculate result
+                    parts = math_expr.split('+')
+                    if len(parts) == 2:
+                        num1 = int(parts[0].strip())
+                        num2 = int(parts[1].strip())
+                        result = num1 + num2
+
+                        print(f"🔍 SIMPLE MATH IN VISION: '{math_expr}' = {result} - FINISHING IMMEDIATELY")
+
+                        # Override observation with simple answer and finish
+                        simple_answer = f"I can see '{math_expr}' on the whiteboard. The answer is {result}."
+                        observation = simple_answer
+
+                        # Set completion state safely
+                        if hasattr(state, 'final_response'):
+                            state.final_response = simple_answer
+                        if hasattr(state, 'final_educational_content'):
+                            state.final_educational_content = simple_answer
+                        state.is_complete = True
+                except Exception:
+                    pass  # If calculation fails, continue normally
     
     # Store in trace
     step_record = {
@@ -354,18 +520,27 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
 
 def should_continue_beta(state: ReActEducationalState) -> str:
     """Determine if the beta agent should continue"""
+    # Force completion like blog agent - prevents infinite loops
+    if state.current_step >= state.max_steps - 5:
+        print(f"🛑 FORCING COMPLETION at step {state.current_step} (near max_steps {state.max_steps})")
+        state.is_complete = True
+        return END
+
     if state.is_complete or state.current_step >= state.max_steps:
         return END
-    
+
     # Stop after successful navigation
     if state.navigation_target:
+        print(f"🧭 STOPPING after successful navigation to {state.navigation_target}")
         return END
-    
-    # Continue if no final response yet
-    if not state.final_response:
-        return "beta_agent"
-    
-    return END
+
+    # Stop if we have a final response (simple queries)
+    if state.final_response:
+        print(f"✅ STOPPING with final response ready")
+        return END
+
+    # Continue complex queries
+    return "beta_agent"
 
 
 def create_beta_educational_graph():
