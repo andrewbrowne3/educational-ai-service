@@ -14,4 +14,7 @@ openai>=1.35.0
 grpcio==1.60.0
 grpcio-tools==1.60.0
 protobuf==4.25.0
-Pillow>=9.0.0  # For test image generation
+Pillow>=9.0.0  # For image processing
+
+# Chemical API integration
+requests==2.31.0  # For HTTP calls to Chemical API

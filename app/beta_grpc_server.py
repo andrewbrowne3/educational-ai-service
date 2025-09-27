@@ -23,6 +23,9 @@ from app.state import ReActEducationalState
 from app.agents.beta_grpc_agent import beta_educational_graph
 from app.agents.react_agent import execute_navigation, NAVIGATION_ROUTES
 
+# Import chemical tools
+from app.tools import chemical_tools
+
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -243,10 +246,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
             self.sessions[thread_id] = initial_state
 
             # Configuration for the agent
-            config = {
-                "configurable": {"thread_id": thread_id},
-                "recursion_limit": 50
-            }
+            config = {"configurable": {"thread_id": thread_id}}
 
             # Stream the ReAct agent execution
             for state_update in self.beta_graph.stream(initial_state, config):
@@ -261,8 +261,8 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                     else:
                         state = state_data
 
-                    # Send ReAct step updates - with safe attribute access
-                    if hasattr(state, 'thoughts') and state.thoughts and hasattr(initial_state, 'thoughts') and len(state.thoughts) > len(initial_state.thoughts):
+                    # Send ReAct step updates
+                    if state.thoughts and len(state.thoughts) > len(initial_state.thoughts):
                         latest_thought = state.thoughts[-1]
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.THOUGHT,
@@ -270,7 +270,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                             content=latest_thought
                         )
 
-                    if hasattr(state, 'actions') and state.actions and hasattr(initial_state, 'actions') and len(state.actions) > len(initial_state.actions):
+                    if state.actions and len(state.actions) > len(initial_state.actions):
                         latest_action = state.actions[-1]
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.ACTION,
@@ -279,7 +279,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                             content=f"Taking action: {latest_action}"
                         )
 
-                    if hasattr(state, 'observations') and state.observations and hasattr(initial_state, 'observations') and len(state.observations) > len(initial_state.observations):
+                    if state.observations and len(state.observations) > len(initial_state.observations):
                         latest_observation = state.observations[-1]
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.OBSERVATION,
@@ -288,17 +288,13 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                         )
 
                     # Send navigation if available
-                    if hasattr(state, 'navigation_target') and state.navigation_target:
-                        navigation_context = getattr(state, 'navigation_context', {}) or {}
+                    if state.navigation_target:
                         navigation_suggestion = education_service_pb2.NavigationSuggestion(
                             route=state.navigation_target,
-                            friendly_name=navigation_context.get("friendly_name", ""),
-                            category=navigation_context.get("category", ""),
+                            friendly_name=state.navigation_context.get("friendly_name", "") if state.navigation_context else "",
+                            category=state.navigation_context.get("category", "") if state.navigation_context else "",
                             reason="Agent suggested navigation"
                         )
-
-                        logger.info(f"🧭 NAVIGATION RESPONSE: Sending navigation suggestion - route: {state.navigation_target}, friendly_name: {navigation_context.get('friendly_name', '')}")
-
                         yield education_service_pb2.ChatResponse(
                             type=education_service_pb2.ChatResponse.NAVIGATION,
                             navigation=navigation_suggestion,
@@ -309,10 +305,10 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                     initial_state = state
 
                     # Check if complete
-                    if hasattr(state, 'is_complete') and state.is_complete:
+                    if state.is_complete:
                         break
 
-            # Send final response
+            # Send final response - handle string returns from beta agent
             final_result = self.beta_graph.invoke(initial_state, config)
             if isinstance(final_result, dict):
                 agent_key = list(final_result.keys())[0] if final_result else "beta_agent"
@@ -324,9 +320,9 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
             else:
                 final_state = final_result
 
-            # Safely extract final response
-            if hasattr(final_state, 'final_response') and final_state.final_response:
-                final_answer = final_state.final_response
+            # Handle both state objects and string returns from beta agent
+            if hasattr(final_state, 'final_response'):
+                final_answer = final_state.final_response or "Chat completed"
             elif isinstance(final_state, str):
                 final_answer = final_state
             else:
@@ -347,7 +343,134 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                 error_message=f"Chat streaming failed: {str(e)}"
             )
 
-    def NavigateToSection(self, request: education_service_pb2.NavigationRequest, 
+    def AnalyzeChemicalStructure(self, request: education_service_pb2.ChemicalAnalysisRequest,
+                                context) -> education_service_pb2.ChemicalAnalysisResponse:
+        """Analyze chemical structures and compounds"""
+        try:
+            logger.info(f"Received chemical analysis request: session={request.session_id}")
+
+            # Determine input type and extract data
+            chemical_name = ""
+            smiles = ""
+            image_data = None
+
+            if request.HasField("chemical_name"):
+                chemical_name = request.chemical_name
+                logger.info(f"Analyzing chemical name: '{chemical_name}'")
+
+                # Get molecule info from name
+                result = chemical_tools.get_molecule_from_name_with_image(chemical_name)
+
+                if not result.get("success"):
+                    return education_service_pb2.ChemicalAnalysisResponse(
+                        success=False,
+                        error_message=result.get("error", "Failed to analyze chemical name")
+                    )
+
+                smiles = result.get("smiles", "")
+                image_base64 = result.get("image_base64", "")
+
+            elif request.HasField("smiles_string"):
+                smiles = request.smiles_string
+                logger.info(f"Analyzing SMILES: '{smiles}'")
+
+                # Generate image if requested
+                if request.generate_image:
+                    image_result = chemical_tools.convert_smiles_to_image(smiles, output_format="base64")
+                    image_base64 = image_result.get("image_base64", "") if image_result.get("success") else ""
+                else:
+                    image_base64 = ""
+
+                # Try to identify the compound
+                chemical_name = "Unknown compound"
+
+            elif request.HasField("molecular_image"):
+                image_data = request.molecular_image
+                logger.info(f"Analyzing molecular image: {len(image_data)} bytes")
+
+                # Extract SMILES from image
+                result = chemical_tools.analyze_chemical_image(image_data)
+
+                if not result.get("success"):
+                    return education_service_pb2.ChemicalAnalysisResponse(
+                        success=False,
+                        error_message=result.get("error", "Failed to analyze molecular image")
+                    )
+
+                smiles = result.get("smiles", "")
+                confidence = result.get("confidence", 0.0)
+                chemical_name = "Identified compound"
+                image_base64 = ""
+
+            else:
+                return education_service_pb2.ChemicalAnalysisResponse(
+                    success=False,
+                    error_message="No input provided (chemical_name, smiles_string, or molecular_image required)"
+                )
+
+            # Get educational information
+            educational_info_dict = chemical_tools.get_educational_chemistry_info(chemical_name, smiles)
+
+            # Convert to protobuf format
+            molecular_features = education_service_pb2.ChemicalMolecularFeatures(
+                contains_rings=educational_info_dict.get("molecular_features", {}).get("contains_rings", False),
+                ring_count=educational_info_dict.get("molecular_features", {}).get("ring_count", 0),
+                aromatic=educational_info_dict.get("molecular_features", {}).get("aromatic", False),
+                has_carbonyl=educational_info_dict.get("molecular_features", {}).get("has_carbonyl", False),
+                has_nitrogen=educational_info_dict.get("molecular_features", {}).get("has_nitrogen", False),
+                has_oxygen=educational_info_dict.get("molecular_features", {}).get("has_oxygen", False),
+                has_halogen=educational_info_dict.get("molecular_features", {}).get("has_halogen", False)
+            )
+
+            educational_info = education_service_pb2.ChemicalEducationalInfo(
+                description=educational_info_dict.get("description", ""),
+                features=educational_info_dict.get("educational_notes", []),
+                complexity=educational_info_dict.get("complexity", "unknown"),
+                educational_notes=educational_info_dict.get("educational_notes", []),
+                is_common_compound=educational_info_dict.get("is_common", False),
+                molecular_features=molecular_features
+            )
+
+            # Get navigation suggestions
+            nav_suggestions = chemical_tools.get_chemistry_navigation_suggestions(chemical_name)
+            navigation_suggestions = []
+
+            for suggestion in nav_suggestions:
+                nav_suggestion = education_service_pb2.NavigationSuggestion(
+                    route=suggestion.get("route", ""),
+                    friendly_name=suggestion.get("route", "").replace("/", "").replace("_", " ").title(),
+                    category="chemistry",
+                    reason=suggestion.get("reason", "")
+                )
+                navigation_suggestions.append(nav_suggestion)
+
+            # Convert image to bytes if available
+            structure_image_bytes = b""
+            if image_base64:
+                import base64
+                try:
+                    structure_image_bytes = base64.b64decode(image_base64)
+                except Exception as e:
+                    logger.warning(f"Failed to decode image: {e}")
+
+            return education_service_pb2.ChemicalAnalysisResponse(
+                success=True,
+                smiles=smiles,
+                chemical_name=chemical_name,
+                structure_image=structure_image_bytes,
+                educational_info=educational_info,
+                navigation_suggestions=navigation_suggestions,
+                confidence=locals().get('confidence', 1.0)
+            )
+
+        except Exception as e:
+            logger.error(f"Error in chemical analysis: {str(e)}", exc_info=True)
+            return education_service_pb2.ChemicalAnalysisResponse(
+                success=False,
+                error_message=f"Chemical analysis failed: {str(e)}"
+            )
+
+    def NavigateToSection(self, request: education_service_pb2.NavigationRequest,
                          context) -> education_service_pb2.NavigationResponse:
         """Navigate to platform sections"""
         try:

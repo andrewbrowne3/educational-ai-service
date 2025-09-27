@@ -10,11 +10,14 @@ service EducationalAnalysisService {
     // Stream ReAct agent steps during analysis
     rpc StreamAnalyzeImage(ImageAnalysisRequest) returns (stream StreamingAnalysisResponse);
 
-    // Stream chat responses without requiring images
-    rpc StreamChat(ChatRequest) returns (stream ChatResponse);
+    // Analyze chemical structures and compounds
+    rpc AnalyzeChemicalStructure(ChemicalAnalysisRequest) returns (ChemicalAnalysisResponse);
 
     // Navigate to platform sections
     rpc NavigateToSection(NavigationRequest) returns (NavigationResponse);
+
+    // Stream text-only chat responses
+    rpc StreamChat(ChatRequest) returns (stream ChatResponse);
 
     // Health check
     rpc HealthCheck(HealthRequest) returns (HealthResponse);
@@ -96,41 +99,33 @@ message NavigationSuggestion {
     string reason = 4; // Why this navigation is suggested
 }
 
-// Chat streaming messages (no image required)
+// Chat request for text-only streaming
 message ChatRequest {
-    string query = 1;           // User's query
-    string session_id = 2;      // Session identifier
-    string grade_level = 3;     // Optional grade level
-    string subject = 4;         // Optional subject context
-    ChatOptions options = 5;    // Chat configuration
+    string query = 1;              // User's text question
+    string session_id = 2;         // Session identifier
+    string grade_level = 3;        // Optional grade level context
+    string subject = 4;            // Optional subject hint
+    AnalysisOptions options = 5;   // Analysis configuration
 }
 
-message ChatOptions {
-    string llm_provider = 1;   // "anthropic" or "openai"
-    string model_name = 2;      // Specific model to use
-    float temperature = 3;      // LLM temperature
-    int32 max_steps = 4;        // Maximum ReAct steps
-    bool enable_navigation = 5; // Enable navigation suggestions
-}
-
+// Chat streaming response
 message ChatResponse {
     enum ResponseType {
-        THOUGHT = 0;        // ReAct thought step
-        ACTION = 1;         // ReAct action step
-        OBSERVATION = 2;    // ReAct observation
-        NAVIGATION = 3;     // Navigation command
-        COMPLETE = 4;       // Final response
-        ERROR = 5;          // Error occurred
+        THOUGHT = 0;      // ReAct thought step
+        ACTION = 1;       // ReAct action step
+        OBSERVATION = 2;  // ReAct observation step
+        NAVIGATION = 3;   // Navigation suggestion
+        COMPLETE = 4;     // Chat complete
+        ERROR = 5;        // Error occurred
     }
 
     ResponseType type = 1;
     int32 step_number = 2;
-    string content = 3;            // Main content of the response
-    string action = 4;             // Action being taken (for ACTION type)
-    string action_input = 5;       // Input to the action
-    NavigationSuggestion navigation = 6;  // Navigation details (for NAVIGATION type)
-    string final_answer = 7;       // Final response (for COMPLETE type)
-    string error_message = 8;      // Error details (for ERROR type)
+    string action = 3;                    // Action taken (for ACTION type)
+    string content = 4;                   // Step content
+    string final_answer = 5;              // Final response (for COMPLETE type)
+    NavigationSuggestion navigation = 6;  // Navigation (for NAVIGATION type)
+    string error_message = 7;             // Error details (for ERROR type)
 }
 
 // Health check messages
@@ -141,4 +136,51 @@ message HealthResponse {
     string service_name = 2;
     string version = 3;
     map<string, string> status = 4;
+}
+
+// Chemical analysis request
+message ChemicalAnalysisRequest {
+    oneof input {
+        string chemical_name = 1;     // Chemical name (e.g., "aspirin", "caffeine")
+        string smiles_string = 2;     // SMILES notation
+        bytes molecular_image = 3;    // Image of molecular structure
+    }
+    string session_id = 4;            // Session identifier
+    bool generate_image = 5;          // Whether to generate structure image
+    bool include_properties = 6;      // Include molecular properties
+    AnalysisOptions options = 7;      // Analysis configuration
+}
+
+// Chemical analysis response
+message ChemicalAnalysisResponse {
+    bool success = 1;
+    string smiles = 2;                       // SMILES notation
+    string chemical_name = 3;                // Identified or provided name
+    bytes structure_image = 4;               // Generated structure image (PNG)
+    map<string, string> properties = 5;      // Molecular properties
+    ChemicalEducationalInfo educational_info = 6; // Educational content
+    repeated NavigationSuggestion navigation_suggestions = 7; // Platform navigation
+    string error_message = 8;                // Error details if success = false
+    float confidence = 9;                    // Confidence score for identification
+}
+
+// Educational information about a chemical compound
+message ChemicalEducationalInfo {
+    string description = 1;                  // General description
+    repeated string features = 2;            // Molecular features
+    string complexity = 3;                   // "simple", "moderate", "complex"
+    repeated string educational_notes = 4;   // Learning points
+    bool is_common_compound = 5;             // Whether it's a well-known compound
+    ChemicalMolecularFeatures molecular_features = 6; // Detailed features
+}
+
+// Molecular features for educational analysis
+message ChemicalMolecularFeatures {
+    bool contains_rings = 1;
+    int32 ring_count = 2;
+    bool aromatic = 3;
+    bool has_carbonyl = 4;
+    bool has_nitrogen = 5;
+    bool has_oxygen = 6;
+    bool has_halogen = 7;
 }

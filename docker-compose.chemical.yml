@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  # Chemical API Service
+  chemical-api:
+    build:
+      context: ../smilestoimage
+      dockerfile: Dockerfile
+    container_name: chemical-api
+    ports:
+      - "2002:2002"
+    environment:
+      - PYTHONPATH=/app
+      - API_HOST=0.0.0.0
+      - API_PORT=2002
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - chemical_temp:/tmp/chemical_api
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:2002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - educational-network
+
+  # Educational AI Service with Chemical Integration
+  educational-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: educational-ai
+    depends_on:
+      chemical-api:
+        condition: service_healthy
+    ports:
+      - "2003:2003"  # WebSocket API
+      - "2004:2004"  # gRPC API
+      - "8090:8090"  # Envoy gRPC-web proxy
+    environment:
+      - PYTHONPATH=/app
+      - CHEMICAL_API_URL=http://chemical-api:2002
+    volumes:
+      - ./app:/app/app
+      - ./app/api_keys.py:/app/app/api_keys.py
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:2003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - educational-network
+
+volumes:
+  chemical_temp:
+    driver: local
+
+networks:
+  educational-network:
+    driver: bridge

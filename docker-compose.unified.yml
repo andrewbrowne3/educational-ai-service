@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  # Chemical API Service
+  chemical-api:
+    build:
+      context: ../smilestoimage
+      dockerfile: Dockerfile
+    container_name: chemical-structure-api
+    network_mode: host
+    environment:
+      - PYTHONPATH=/app
+      - API_HOST=0.0.0.0
+      - API_PORT=2002
+    volumes:
+      # Mount Docker socket for OSRA functionality
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Optional: Mount a volume for persistent temp files
+      - chemical_temp:/tmp/chemical_api
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:2002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Educational AI Service with gRPC and Chemical Integration
+  educational-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: educational-ai-service
+    depends_on:
+      chemical-api:
+        condition: service_healthy
+    network_mode: host
+    environment:
+      - PYTHONPATH=/app
+      - CHEMICAL_API_URL=http://localhost:2002
+    volumes:
+      - ./app:/app/app
+      - ./app/api_keys.py:/app/app/api_keys.py
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:2003/api/educational-ai/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Envoy proxy for gRPC-web support
+  envoy-grpc-web:
+    image: envoyproxy/envoy:v1.28-latest
+    container_name: envoy-grpc-web
+    network_mode: host
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on:
+      educational-ai:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8090/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  chemical_temp:
+    driver: local
+
+networks:
+  default:
+    name: educational-chemistry-network

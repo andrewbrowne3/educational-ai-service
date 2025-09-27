@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.state import ReActEducationalState
 from app.tools.vision_tools import WhiteboardVisionTool, SubjectSpecificAnalyzer
+from app.tools import chemical_tools
 from app.agents.react_agent import (
     NAVIGATION_ROUTES, get_route_category, find_similar_routes,
     execute_navigation, get_llm, parse_react_output
@@ -109,8 +110,11 @@ ENHANCED EDUCATIONAL ACTIONS:
 6. **ANALYZE_WHITEBOARD_BINARY**: Analyze binary whiteboard images for STEM content (optimized for gRPC)
 7. **NAVIGATE**: Guide user to specific platform sections for hands-on practice
 8. **CALCULATE**: Perform calculations with educational context and explanations
-9. **COMPILE_EXPLANATION**: Combine all learning components into comprehensive explanation
-10. **FINISH**: Complete the educational process
+9. **ANALYZE_MOLECULE**: Analyze chemical compounds by name or formula
+10. **CONVERT_SMILES**: Convert SMILES notation to molecular structure images
+11. **IDENTIFY_CHEMICAL**: Identify chemical structures from whiteboard drawings
+12. **COMPILE_EXPLANATION**: Combine all learning components into comprehensive explanation
+13. **FINISH**: Complete the educational process
 
 LEGACY ACTIONS (preserved for compatibility):
 - **EXPLAIN**: Provide detailed explanations (maps to EXPLAIN_STEP_BY_STEP)
@@ -138,10 +142,13 @@ IMMEDIATELY use NAVIGATE action for any of these query patterns:
 - Use NAVIGATE when user wants to go to specific platform features or tools (e.g., "navigate to whiteboard", "go to chemistry lab", "take me home")
 - Use EXPLAIN for concept clarification, theory explanations, or "how does X work?" questions
 - Use SOLVE for math problems, chemistry equations, physics calculations, or step-by-step problem solving
-- Use QUIZ to create practice questions, test knowledge, or generate learning exercises  
+- Use QUIZ to create practice questions, test knowledge, or generate learning exercises
 - Use RESEARCH for complex topics requiring information gathering and synthesis
 - Use GUIDE for multi-step processes, tutorials, or learning pathways
 - Use ANALYZE_WHITEBOARD_BINARY when binary image data is available for STEM analysis
+- Use ANALYZE_MOLECULE for chemical compound analysis (e.g., "show me aspirin", "analyze caffeine")
+- Use CONVERT_SMILES to generate structure images from SMILES notation
+- Use IDENTIFY_CHEMICAL to identify molecular structures drawn on whiteboard
 - Use ANSWER for simple, direct questions that don't need elaborate reasoning
 - Use FINISH when the user's request has been fully addressed
 
@@ -297,6 +304,102 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
 
         return f"Calculation: {calc_content}"
 
+    elif action == "ANALYZE_MOLECULE":
+        # Analyze chemical compound by name
+        try:
+            result = chemical_tools.get_molecule_from_name_with_image(action_input)
+
+            if result.get("success"):
+                response = f"Chemical Analysis: {action_input}\n\n"
+                response += f"SMILES: {result.get('smiles', 'Unknown')}\n"
+                response += f"Structure image available: {'Yes' if result.get('image_base64') else 'No'}\n"
+
+                # Add educational information
+                edu_info = result.get("educational_info", {})
+                if edu_info.get("description"):
+                    response += f"Description: {edu_info['description']}\n"
+
+                if edu_info.get("educational_notes"):
+                    response += "Key features:\n"
+                    for note in edu_info["educational_notes"]:
+                        response += f"• {note}\n"
+
+                # Add navigation suggestions
+                nav_suggestions = result.get("navigation_suggestions", [])
+                if nav_suggestions:
+                    response += "\nRecommended platform sections:\n"
+                    for suggestion in nav_suggestions:
+                        response += f"• {suggestion.get('route', '')}: {suggestion.get('reason', '')}\n"
+
+                return response
+            else:
+                return f"Could not analyze molecule '{action_input}': {result.get('error', 'Unknown error')}"
+
+        except Exception as e:
+            return f"Error analyzing molecule: {str(e)}"
+
+    elif action == "CONVERT_SMILES":
+        # Convert SMILES to structure image
+        try:
+            result = chemical_tools.convert_smiles_to_image(action_input, output_format="base64")
+
+            if result.get("success"):
+                response = f"SMILES to Structure Conversion: {action_input}\n\n"
+                response += "Successfully generated molecular structure image.\n"
+                response += f"Format: {result.get('format', 'PNG')}\n"
+                response += "The structure image can be viewed in the molecule viewer."
+
+                # Suggest navigation to molecule viewer
+                state.navigation_target = "/MoleculeViewer"
+                state.navigation_context = {
+                    "friendly_name": "Molecule Viewer",
+                    "category": "chemistry",
+                    "reason": "View 3D molecular structure"
+                }
+
+                return response
+            else:
+                return f"Could not convert SMILES '{action_input}': {result.get('error', 'Invalid SMILES')}"
+
+        except Exception as e:
+            return f"Error converting SMILES: {str(e)}"
+
+    elif action == "IDENTIFY_CHEMICAL":
+        # Identify chemical structure from whiteboard image
+        try:
+            if state.whiteboard_image_binary:
+                result = chemical_tools.identify_chemical_in_whiteboard(state.whiteboard_image_binary)
+
+                if result.get("success"):
+                    response = "Chemical Structure Identification:\n\n"
+                    response += f"Identified as: {result.get('identified_as', 'Unknown')}\n"
+                    response += f"SMILES: {result.get('smiles', 'Unknown')}\n"
+                    response += f"Confidence: {result.get('confidence', 0)*100:.1f}%\n"
+
+                    # Add educational information
+                    edu_info = result.get("educational_info", {})
+                    if edu_info.get("educational_notes"):
+                        response += "\nEducational insights:\n"
+                        for note in edu_info["educational_notes"]:
+                            response += f"• {note}\n"
+
+                    # Suggest chemistry navigation
+                    state.navigation_target = "/Chemlab"
+                    state.navigation_context = {
+                        "friendly_name": "Chemistry Lab",
+                        "category": "chemistry",
+                        "reason": "Explore chemical reactions"
+                    }
+
+                    return response
+                else:
+                    return f"Could not identify chemical structure: {result.get('error', 'Structure not recognized')}"
+            else:
+                return "No whiteboard image available for chemical identification"
+
+        except Exception as e:
+            return f"Error identifying chemical: {str(e)}"
+
     elif action == "ANSWER":
         return f"Direct Response: {action_input}"
     
@@ -305,7 +408,7 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
         return "Educational interaction completed successfully (gRPC Beta)"
     
     else:
-        return f"Unknown action: {action}. Available actions: NAVIGATE, EXPLAIN, SOLVE, QUIZ, RESEARCH, GUIDE, ANALYZE_WHITEBOARD_BINARY, ANSWER, FINISH"
+        return f"Unknown action: {action}. Available actions: NAVIGATE, EXPLAIN, SOLVE, QUIZ, RESEARCH, GUIDE, ANALYZE_WHITEBOARD_BINARY, CALCULATE, ANALYZE_MOLECULE, CONVERT_SMILES, IDENTIFY_CHEMICAL, ANSWER, FINISH"
 
 
 def map_legacy_to_enhanced_action(action: str) -> str:

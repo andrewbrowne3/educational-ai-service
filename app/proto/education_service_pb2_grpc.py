@@ -2,7 +2,7 @@
 """Client and server classes corresponding to protobuf-defined services."""
 import grpc
 
-from app.proto import education_service_pb2 as education__service__pb2
+from . import education_service_pb2 as education__service__pb2
 
 
 class EducationalAnalysisServiceStub(object):
@@ -25,15 +25,20 @@ class EducationalAnalysisServiceStub(object):
                 request_serializer=education__service__pb2.ImageAnalysisRequest.SerializeToString,
                 response_deserializer=education__service__pb2.StreamingAnalysisResponse.FromString,
                 )
-        self.StreamChat = channel.unary_stream(
-                '/education_service.EducationalAnalysisService/StreamChat',
-                request_serializer=education__service__pb2.ChatRequest.SerializeToString,
-                response_deserializer=education__service__pb2.ChatResponse.FromString,
+        self.AnalyzeChemicalStructure = channel.unary_unary(
+                '/education_service.EducationalAnalysisService/AnalyzeChemicalStructure',
+                request_serializer=education__service__pb2.ChemicalAnalysisRequest.SerializeToString,
+                response_deserializer=education__service__pb2.ChemicalAnalysisResponse.FromString,
                 )
         self.NavigateToSection = channel.unary_unary(
                 '/education_service.EducationalAnalysisService/NavigateToSection',
                 request_serializer=education__service__pb2.NavigationRequest.SerializeToString,
                 response_deserializer=education__service__pb2.NavigationResponse.FromString,
+                )
+        self.StreamChat = channel.unary_stream(
+                '/education_service.EducationalAnalysisService/StreamChat',
+                request_serializer=education__service__pb2.ChatRequest.SerializeToString,
+                response_deserializer=education__service__pb2.ChatResponse.FromString,
                 )
         self.HealthCheck = channel.unary_unary(
                 '/education_service.EducationalAnalysisService/HealthCheck',
@@ -60,8 +65,8 @@ class EducationalAnalysisServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def StreamChat(self, request, context):
-        """Stream chat responses without requiring images
+    def AnalyzeChemicalStructure(self, request, context):
+        """Analyze chemical structures and compounds
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -69,6 +74,13 @@ class EducationalAnalysisServiceServicer(object):
 
     def NavigateToSection(self, request, context):
         """Navigate to platform sections
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def StreamChat(self, request, context):
+        """Stream text-only chat responses
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -94,15 +106,20 @@ def add_EducationalAnalysisServiceServicer_to_server(servicer, server):
                     request_deserializer=education__service__pb2.ImageAnalysisRequest.FromString,
                     response_serializer=education__service__pb2.StreamingAnalysisResponse.SerializeToString,
             ),
-            'StreamChat': grpc.unary_stream_rpc_method_handler(
-                    servicer.StreamChat,
-                    request_deserializer=education__service__pb2.ChatRequest.FromString,
-                    response_serializer=education__service__pb2.ChatResponse.SerializeToString,
+            'AnalyzeChemicalStructure': grpc.unary_unary_rpc_method_handler(
+                    servicer.AnalyzeChemicalStructure,
+                    request_deserializer=education__service__pb2.ChemicalAnalysisRequest.FromString,
+                    response_serializer=education__service__pb2.ChemicalAnalysisResponse.SerializeToString,
             ),
             'NavigateToSection': grpc.unary_unary_rpc_method_handler(
                     servicer.NavigateToSection,
                     request_deserializer=education__service__pb2.NavigationRequest.FromString,
                     response_serializer=education__service__pb2.NavigationResponse.SerializeToString,
+            ),
+            'StreamChat': grpc.unary_stream_rpc_method_handler(
+                    servicer.StreamChat,
+                    request_deserializer=education__service__pb2.ChatRequest.FromString,
+                    response_serializer=education__service__pb2.ChatResponse.SerializeToString,
             ),
             'HealthCheck': grpc.unary_unary_rpc_method_handler(
                     servicer.HealthCheck,
@@ -155,7 +172,7 @@ class EducationalAnalysisService(object):
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
 
     @staticmethod
-    def StreamChat(request,
+    def AnalyzeChemicalStructure(request,
             target,
             options=(),
             channel_credentials=None,
@@ -165,9 +182,9 @@ class EducationalAnalysisService(object):
             wait_for_ready=None,
             timeout=None,
             metadata=None):
-        return grpc.experimental.unary_stream(request, target, '/education_service.EducationalAnalysisService/StreamChat',
-            education__service__pb2.ChatRequest.SerializeToString,
-            education__service__pb2.ChatResponse.FromString,
+        return grpc.experimental.unary_unary(request, target, '/education_service.EducationalAnalysisService/AnalyzeChemicalStructure',
+            education__service__pb2.ChemicalAnalysisRequest.SerializeToString,
+            education__service__pb2.ChemicalAnalysisResponse.FromString,
             options, channel_credentials,
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
 
@@ -185,6 +202,23 @@ class EducationalAnalysisService(object):
         return grpc.experimental.unary_unary(request, target, '/education_service.EducationalAnalysisService/NavigateToSection',
             education__service__pb2.NavigationRequest.SerializeToString,
             education__service__pb2.NavigationResponse.FromString,
+            options, channel_credentials,
+            insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
+
+    @staticmethod
+    def StreamChat(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(request, target, '/education_service.EducationalAnalysisService/StreamChat',
+            education__service__pb2.ChatRequest.SerializeToString,
+            education__service__pb2.ChatResponse.FromString,
             options, channel_credentials,
             insecure, call_credentials, compression, wait_for_ready, timeout, metadata)
 
