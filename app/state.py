@@ -98,6 +98,12 @@ class ReActEducationalState(BaseModel):
     whiteboard_image_binary: Optional[bytes] = None  # Binary image data (gRPC beta)
     vision_analysis: Optional[Dict[str, Any]] = None  # Analysis results from vision tool
 
+    # Whiteboard analysis state for step-by-step explanations
+    whiteboard_analysis_result: Optional[Dict[str, Any]] = None  # What was found on whiteboard
+    needs_step_by_step_explanation: bool = False  # Flag to trigger explanation phase
+    problem_type: Optional[str] = None  # "math", "chemistry", "physics", etc.
+    problem_description: Optional[str] = None  # Brief description of the problem found
+
     # Chemical structure analysis support
     chemical_image_base64: Optional[str] = None  # Base64 encoded chemical structure image
     chemical_analysis_data: Optional[Dict[str, Any]] = None  # Chemical analysis results

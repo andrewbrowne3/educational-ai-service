@@ -283,31 +283,27 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                 elif analysis['subject'] == 'mathematics':
                     response += "\n\n[gRPC Beta] Try the Algebra Labs for step-by-step problem solving!"
 
-                # AUTO-COMPLETE: If whiteboard analysis directly answers the user's query, finish immediately
+                # STORE ANALYSIS RESULTS: Set up for step-by-step explanation phase
                 if analysis.get('full_analysis'):
-                    # Check if this analysis likely answers the user's question
-                    query_lower = state.query.lower()
-                    analysis_lower = analysis['full_analysis'].lower()
+                    # Store the analysis results in state
+                    state.whiteboard_analysis_result = analysis
+                    state.needs_step_by_step_explanation = True
 
-                    # Complete for direct analysis requests
-                    completion_indicators = [
-                        'analyze', 'what is on', 'what does', 'solve', 'calculate', 'explain',
-                        'show me', 'tell me about', 'what are', 'identify', 'describe'
-                    ]
+                    # Determine problem type from subject
+                    state.problem_type = analysis.get('subject', 'general').lower()
 
-                    if any(indicator in query_lower for indicator in completion_indicators):
-                        print(f"🔍 WHITEBOARD ANALYSIS COMPLETE: Query '{state.query}' answered by analysis - FINISHING")
-                        state.is_complete = True
-                        try:
-                            if hasattr(state, 'final_response') and isinstance(state, ReActEducationalState):
-                                state.final_response = response
-                        except (AttributeError, TypeError):
-                            pass
-                        try:
-                            if hasattr(state, 'final_educational_content') and isinstance(state, ReActEducationalState):
-                                state.final_educational_content = response
-                        except (AttributeError, TypeError):
-                            pass
+                    print(f"🎯 WHITEBOARD ANALYSIS STORED: Set needs_step_by_step_explanation=True for {state.problem_type} problem")
+
+                    # Create brief problem description for context
+                    topic = analysis.get('topic', '')
+                    if topic:
+                        state.problem_description = f"{state.problem_type} problem: {topic}"
+                    else:
+                        state.problem_description = f"{state.problem_type} problem found on whiteboard"
+
+                    print(f"📋 ANALYSIS STORED: Found {state.problem_type} problem - '{state.problem_description}' - Ready for step-by-step explanation")
+
+                    # Don't force completion - let agent naturally proceed to explanation
 
                 return response
             else:
@@ -332,31 +328,25 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                 state.whiteboard_image = None
                 print(f"🧹 CLEARED base64 image data to prevent re-analysis")
 
-                # AUTO-COMPLETE: If whiteboard analysis directly answers the user's query, finish immediately
+                # STORE ANALYSIS RESULTS: Set up for step-by-step explanation phase (Fallback Mode)
                 if analysis.get('full_analysis'):
-                    # Check if this analysis likely answers the user's question
-                    query_lower = state.query.lower()
-                    analysis_lower = analysis['full_analysis'].lower()
+                    # Store the analysis results in state
+                    state.whiteboard_analysis_result = analysis
+                    state.needs_step_by_step_explanation = True
 
-                    # Complete for direct analysis requests
-                    completion_indicators = [
-                        'analyze', 'what is on', 'what does', 'solve', 'calculate', 'explain',
-                        'show me', 'tell me about', 'what are', 'identify', 'describe'
-                    ]
+                    # Determine problem type from subject
+                    state.problem_type = analysis.get('subject', 'general').lower()
 
-                    if any(indicator in query_lower for indicator in completion_indicators):
-                        print(f"🔍 WHITEBOARD ANALYSIS COMPLETE (Fallback): Query '{state.query}' answered by analysis - FINISHING")
-                        state.is_complete = True
-                        try:
-                            if hasattr(state, 'final_response') and isinstance(state, ReActEducationalState):
-                                state.final_response = response
-                        except (AttributeError, TypeError):
-                            pass
-                        try:
-                            if hasattr(state, 'final_educational_content') and isinstance(state, ReActEducationalState):
-                                state.final_educational_content = response
-                        except (AttributeError, TypeError):
-                            pass
+                    # Create brief problem description for context
+                    topic = analysis.get('topic', '')
+                    if topic:
+                        state.problem_description = f"{state.problem_type} problem: {topic}"
+                    else:
+                        state.problem_description = f"{state.problem_type} problem found on whiteboard"
+
+                    print(f"📋 ANALYSIS STORED (Fallback): Found {state.problem_type} problem - '{state.problem_description}' - Ready for step-by-step explanation")
+
+                    # Don't force completion - let agent naturally proceed to explanation
 
                 return response
             else:
@@ -620,12 +610,22 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
         # NO IMAGE DATA: Make sure agent knows image was already analyzed
         if state.current_step > 0 and any("ANALYZE_WHITEBOARD" in action for action in state.action_history):
             image_context = "\n\n**IMAGE ALREADY ANALYZED**: Previous steps show whiteboard image was already analyzed. Do not repeat image analysis. Proceed with next logical step based on the analysis results."
-    
+
+    # STEP-BY-STEP EXPLANATION GUIDANCE: Guide agent to provide educational explanation
+    explanation_context = ""
+    if hasattr(state, 'needs_step_by_step_explanation') and state.needs_step_by_step_explanation:
+        problem_desc = getattr(state, 'problem_description', 'problem found on whiteboard')
+        problem_type = getattr(state, 'problem_type', 'general')
+
+        explanation_context = f"\n\n**READY FOR STEP-BY-STEP EXPLANATION**: You have analyzed the whiteboard and found a {problem_desc}. Now provide a detailed, educational step-by-step explanation/solution using the SOLVE action. Your goal is to teach the student how to solve this {problem_type} problem step by step."
+
+        print(f"🎯 GUIDING AGENT: Directing toward step-by-step explanation for {problem_type} problem")
+
     # Generate ReAct response with enhanced context
     react_chain = BETA_REACT_TEMPLATE | llm | StrOutputParser()
     response = react_chain.invoke({
         "query": state.query,
-        "context": (context or "No previous context") + image_context,
+        "context": (context or "No previous context") + image_context + explanation_context,
         "progress": progress_context or "Starting new gRPC beta educational interaction",
         "has_image_data": has_image_data
     })
@@ -652,37 +652,9 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
         # Use existing beta action execution for gRPC-specific actions
         observation = execute_beta_action(state, action, action_input)
 
-    # POST-ACTION CHECK: If vision analysis detected simple math, finish immediately
-    if action == "ANALYZE_WHITEBOARD_BINARY" and observation:
-        # Check if the observation contains simple math that was solved
-        if "4 + 7" in observation or "simple math" in observation.lower():
-            # Look for the actual math expression
-            import re
-            math_match = re.search(r'(\d+\s*\+\s*\d+)', observation)
-            if math_match:
-                math_expr = math_match.group(1).strip()
-                try:
-                    # Calculate result
-                    parts = math_expr.split('+')
-                    if len(parts) == 2:
-                        num1 = int(parts[0].strip())
-                        num2 = int(parts[1].strip())
-                        result = num1 + num2
-
-                        print(f"🔍 SIMPLE MATH IN VISION: '{math_expr}' = {result} - FINISHING IMMEDIATELY")
-
-                        # Override observation with simple answer and finish
-                        simple_answer = f"I can see '{math_expr}' on the whiteboard. The answer is {result}."
-                        observation = simple_answer
-
-                        # Set completion state safely
-                        if hasattr(state, 'final_response'):
-                            state.final_response = simple_answer
-                        if hasattr(state, 'final_educational_content'):
-                            state.final_educational_content = simple_answer
-                        state.is_complete = True
-                except Exception:
-                    pass  # If calculation fails, continue normally
+    # REMOVED: Broken shortcut that was hijacking all solutions
+    # This was checking for "4 + 7" which appears in the example prompt,
+    # causing it to always give simple answers instead of step-by-step solutions
     
     # Store in trace
     step_record = {
@@ -717,7 +689,28 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
         "agent_type": "grpc_beta_enhanced"
     })
     state.active_agent = "grpc_beta"
-    
+
+    # DEBUG: Log action being taken
+    if hasattr(state, 'needs_step_by_step_explanation') and state.needs_step_by_step_explanation:
+        print(f"🔍 ACTION TAKEN: '{action}' while needs_step_by_step_explanation=True")
+
+    # COMPLETE AFTER STEP-BY-STEP EXPLANATION: Check if explanation was provided
+    if (hasattr(state, 'needs_step_by_step_explanation') and state.needs_step_by_step_explanation
+        and action in ["SOLVE", "EXPLAIN", "EXPLAIN_STEP_BY_STEP", "SOLVE_PROBLEM", "RESEARCH_CONCEPT"]):
+
+        print(f"✅ STEP-BY-STEP EXPLANATION PROVIDED: Action '{action}' completed explanation for {getattr(state, 'problem_type', 'unknown')} problem - FINISHING")
+
+        # Clear the explanation flag
+        state.needs_step_by_step_explanation = False
+
+        # Set completion
+        state.is_complete = True
+        state.final_response = observation
+
+        # Store educational content
+        if hasattr(state, 'final_educational_content'):
+            state.final_educational_content = observation
+
     # Store final response if navigation successful
     if action == "NAVIGATE" and "success" in observation:
         nav_data = json.loads(observation)
