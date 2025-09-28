@@ -18,3 +18,6 @@ Pillow>=9.0.0  # For image processing
 
 # Chemical API integration
 requests==2.31.0  # For HTTP calls to Chemical API
+
+# NLP dependencies
+spacy>=3.7.0  # For simple entity extraction and text analysis

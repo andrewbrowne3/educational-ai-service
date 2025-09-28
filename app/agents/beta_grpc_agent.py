@@ -8,10 +8,19 @@ import json
 from typing import Dict, Any, Tuple, Optional, List
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
+
+# Simple spaCy import with fallback
+try:
+    import spacy
+    SPACY_AVAILABLE = True
+except ImportError:
+    SPACY_AVAILABLE = False
+    print("spaCy not available, using basic text processing")
 
 from app.state import ReActEducationalState
 from app.tools.vision_tools import WhiteboardVisionTool, SubjectSpecificAnalyzer
@@ -24,6 +33,55 @@ from app.agents.enhanced_react_agent import (
     enhanced_react_agent, execute_enhanced_educational_action,
     build_enhanced_educational_context, generate_educational_progress_message
 )
+
+
+def simple_spacy_extract(text: str) -> Dict[str, Any]:
+    """
+    Simple spaCy extraction - basic entities, numbers, POS tags
+    No fancy stuff, just out-of-the-box spaCy features
+    """
+    if not SPACY_AVAILABLE or not text:
+        return {
+            "entities": [],
+            "numbers": [],
+            "nouns": [],
+            "verbs": [],
+            "main_sentence": text[:200] if text else ""
+        }
+
+    try:
+        # Load English model (will need to download with: python -m spacy download en_core_web_sm)
+        nlp = spacy.load("en_core_web_sm")
+        doc = nlp(text)
+
+        # Extract basic info
+        entities = [(ent.text.strip(), ent.label_) for ent in doc.ents if ent.text.strip()]
+        numbers = [token.text for token in doc if token.like_num]
+        nouns = [token.text for token in doc if token.pos_ == "NOUN" and len(token.text) > 2]
+        verbs = [token.text for token in doc if token.pos_ == "VERB" and len(token.text) > 2]
+
+        # Find the longest sentence (likely contains the main problem)
+        sentences = [sent.text.strip() for sent in doc.sents]
+        main_sentence = max(sentences, key=len) if sentences else text[:200]
+
+        return {
+            "entities": entities[:10],  # Limit to first 10
+            "numbers": numbers[:10],    # Limit to first 10
+            "nouns": nouns[:8],         # Key concepts
+            "verbs": verbs[:5],         # Actions needed
+            "main_sentence": main_sentence
+        }
+
+    except Exception as e:
+        print(f"spaCy extraction error: {e}")
+        # Fallback to basic extraction
+        return {
+            "entities": [],
+            "numbers": re.findall(r'\d+\.?\d*', text)[:10],
+            "nouns": [],
+            "verbs": [],
+            "main_sentence": text[:200] if text else ""
+        }
 
 
 def is_simple_query(query: str) -> bool:
@@ -166,10 +224,10 @@ After using ANALYZE_WHITEBOARD_BINARY and receiving an observation:
 **Example Flow:**
 1. Thought: "I need to analyze the whiteboard image"
 2. Action: ANALYZE_WHITEBOARD_BINARY
-3. Observation: "I can see a math problem: 4+7 on the whiteboard"
-4. Thought: "Now I can see it's 4+7, I should solve this math problem"
+3. Observation: "I can see a math problem on the whiteboard"
+4. Thought: "Now I can see the problem, I should solve it step by step"
 5. Action: SOLVE
-6. Action Input: "4+7"
+6. Action Input: "[the actual problem from the whiteboard]"
 
 **Educational Focus Areas:**
 - Chemistry: Periodic table, reactions, molecular structure, lab procedures
@@ -294,6 +352,13 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
 
                     print(f"🎯 WHITEBOARD ANALYSIS STORED: Set needs_step_by_step_explanation=True for {state.problem_type} problem")
 
+                    # EXTRACT CLEAN QUESTION: Parse the actual problem/question from the analysis
+                    full_analysis = analysis.get('full_analysis', '')
+                    extracted_question = _extract_question_from_analysis(full_analysis, state.problem_type)
+                    state.extracted_question = extracted_question
+
+                    print(f"📝 QUESTION EXTRACTED: '{extracted_question[:100]}...' - Ready for dedicated explanation")
+
                     # Create brief problem description for context
                     topic = analysis.get('topic', '')
                     if topic:
@@ -336,6 +401,13 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
 
                     # Determine problem type from subject
                     state.problem_type = analysis.get('subject', 'general').lower()
+
+                    # EXTRACT CLEAN QUESTION: Parse the actual problem/question from the analysis (Fallback Mode)
+                    full_analysis = analysis.get('full_analysis', '')
+                    extracted_question = _extract_question_from_analysis(full_analysis, state.problem_type)
+                    state.extracted_question = extracted_question
+
+                    print(f"📝 QUESTION EXTRACTED (Fallback): '{extracted_question[:100]}...' - Ready for dedicated explanation")
 
                     # Create brief problem description for context
                     topic = analysis.get('topic', '')
@@ -694,22 +766,8 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     if hasattr(state, 'needs_step_by_step_explanation') and state.needs_step_by_step_explanation:
         print(f"🔍 ACTION TAKEN: '{action}' while needs_step_by_step_explanation=True")
 
-    # COMPLETE AFTER STEP-BY-STEP EXPLANATION: Check if explanation was provided
-    if (hasattr(state, 'needs_step_by_step_explanation') and state.needs_step_by_step_explanation
-        and action in ["SOLVE", "EXPLAIN", "EXPLAIN_STEP_BY_STEP", "SOLVE_PROBLEM", "RESEARCH_CONCEPT"]):
-
-        print(f"✅ STEP-BY-STEP EXPLANATION PROVIDED: Action '{action}' completed explanation for {getattr(state, 'problem_type', 'unknown')} problem - FINISHING")
-
-        # Clear the explanation flag
-        state.needs_step_by_step_explanation = False
-
-        # Set completion
-        state.is_complete = True
-        state.final_response = observation
-
-        # Store educational content
-        if hasattr(state, 'final_educational_content'):
-            state.final_educational_content = observation
+    # OLD COMPLETION LOGIC REMOVED: Now we route to explanation node instead of completing here
+    # The extracted_question will trigger routing to the explanation node via should_continue_beta
 
     # Store final response if navigation successful
     if action == "NAVIGATE" and "success" in observation:
@@ -733,6 +791,11 @@ def should_continue_beta(state: ReActEducationalState) -> str:
     if state.is_complete or state.current_step >= state.max_steps:
         return END
 
+    # ROUTE TO EXPLANATION NODE: If we have an extracted question, route to dedicated explanation
+    if hasattr(state, 'extracted_question') and state.extracted_question:
+        print(f"🎓 ROUTING TO EXPLANATION: Found extracted question - routing to explanation node")
+        return "explain_question"
+
     # Stop after successful navigation
     if state.navigation_target:
         print(f"🧭 STOPPING after successful navigation to {state.navigation_target}")
@@ -747,13 +810,160 @@ def should_continue_beta(state: ReActEducationalState) -> str:
     return "beta_agent"
 
 
+def _extract_question_from_analysis(full_analysis: str, problem_type: str) -> str:
+    """Extract the actual question/problem from whiteboard analysis using spaCy + fallback"""
+
+    # First, try spaCy approach for better extraction
+    spacy_data = simple_spacy_extract(full_analysis)
+
+    # Use spaCy to find the main sentence if available
+    if spacy_data['main_sentence'] and len(spacy_data['main_sentence']) > 10:
+        main_sentence = spacy_data['main_sentence']
+
+        # If it has numbers and verbs, it's likely the problem
+        if spacy_data['numbers'] and spacy_data['verbs']:
+            print(f"🧠 SPACY EXTRACTED: Found main sentence with {len(spacy_data['numbers'])} numbers and {len(spacy_data['verbs'])} verbs")
+            return main_sentence
+
+    # Fallback to original logic for line-by-line analysis
+    lines = full_analysis.split('\n')
+
+    # Look for lines that contain the actual problem/equation
+    question_indicators = [
+        'equation:', 'problem:', 'solve:', 'find:', 'calculate:', 'what is',
+        'determine:', 'evaluate:', 'simplify:', 'factor:', 'expand:',
+        'balance:', 'reaction:', 'formula:', 'structure:', 'identify:'
+    ]
+
+    extracted_lines = []
+
+    for line in lines:
+        line_lower = line.lower().strip()
+
+        # Skip empty lines and pure analysis comments
+        if not line_lower or line_lower.startswith('analysis:') or line_lower.startswith('subject:'):
+            continue
+
+        # Look for actual mathematical expressions, equations, or problems
+        if (any(indicator in line_lower for indicator in question_indicators) or
+            any(char in line for char in ['=', '+', '-', '×', '÷', '²', '³']) or
+            ('?' in line) or
+            (problem_type == 'chemistry' and any(chem in line_lower for chem in ['h2o', 'co2', 'ch4', '→', '⇌'])) or
+            (problem_type == 'physics' and any(phys in line_lower for phys in ['force', 'velocity', 'acceleration', 'energy']))):
+
+            # Clean up the line and add it
+            clean_line = line.strip()
+            if clean_line and clean_line not in extracted_lines:
+                extracted_lines.append(clean_line)
+
+    # If we found specific problem content, use it
+    if extracted_lines:
+        return ' '.join(extracted_lines[:3])  # Take first 3 relevant lines
+
+    # Use spaCy main sentence as final fallback if available
+    if spacy_data['main_sentence']:
+        return spacy_data['main_sentence']
+
+    # Final fallback: use the topic or first substantial line
+    topic = ''
+    for line in lines:
+        if len(line.strip()) > 10 and not line.lower().startswith(('analysis', 'subject', 'topic')):
+            topic = line.strip()
+            break
+
+    return topic or f"Please explain the {problem_type} problem shown on the whiteboard"
+
+
+def explain_question_node(state: ReActEducationalState) -> ReActEducationalState:
+    """Dedicated node for providing step-by-step educational explanations using LangChain templates + spaCy"""
+
+    if not state.extracted_question:
+        print("⚠️ EXPLANATION NODE: No extracted question found")
+        state.final_response = "I don't have a clear question to explain. Please try uploading your whiteboard again."
+        state.is_complete = True
+        return state
+
+    print(f"🎓 EXPLANATION NODE: Providing step-by-step explanation for: '{state.extracted_question[:100]}...'")
+
+    # Extract additional context using spaCy
+    spacy_data = simple_spacy_extract(state.extracted_question)
+    print(f"🧠 SPACY CONTEXT: Found {len(spacy_data['numbers'])} numbers, {len(spacy_data['nouns'])} key concepts, {len(spacy_data['verbs'])} actions")
+
+    # Get the LLM instance
+    llm = ChatAnthropic(
+        model="claude-3-sonnet-20240229",
+        temperature=0.3,
+        max_tokens=4096
+    )
+
+    # Create LangChain template with state variables
+    messages = [
+        ("system", "You are an expert educator providing step-by-step explanations for {subject} problems."),
+        ("human", """
+Question/Problem: {question}
+
+Subject: {subject}
+Student Level: {level}
+Learning Style: {learning_style}
+
+Key Numbers Identified: {numbers}
+Key Concepts: {concepts}
+Actions Required: {actions}
+
+Please provide a clear, educational step-by-step explanation that:
+1. Breaks down the problem into manageable parts
+2. Explains the concepts and principles involved
+3. Shows each step of the solution process
+4. Provides the final answer
+5. Includes helpful tips or common mistakes to avoid
+
+Focus on helping the student understand not just the answer, but the reasoning process.
+Make your explanation appropriate for a {level} level {learning_style} learner.
+        """)
+    ]
+
+    # Create prompt template and chain
+    prompt_template = ChatPromptTemplate.from_messages(messages)
+    chain = prompt_template | llm | StrOutputParser()
+
+    try:
+        # Invoke with state variables + spaCy data
+        explanation = chain.invoke({
+            "question": state.extracted_question,
+            "subject": state.problem_type or 'General',
+            "level": state.difficulty_level or 'intermediate',
+            "learning_style": state.learning_style or 'visual',
+            "numbers": ', '.join(spacy_data['numbers'][:5]) if spacy_data['numbers'] else 'None detected',
+            "concepts": ', '.join(spacy_data['nouns'][:8]) if spacy_data['nouns'] else 'None detected',
+            "actions": ', '.join(spacy_data['verbs'][:5]) if spacy_data['verbs'] else 'None detected'
+        })
+
+        # Set the explanation as final response
+        state.final_response = explanation
+        state.is_complete = True
+
+        # Store in educational content
+        if hasattr(state, 'final_educational_content'):
+            state.final_educational_content = explanation
+
+        print(f"✅ EXPLANATION COMPLETE: Generated {len(explanation)} character educational explanation using LangChain templates + spaCy data")
+
+    except Exception as e:
+        print(f"❌ EXPLANATION ERROR: {str(e)}")
+        state.final_response = f"I encountered an error while generating the explanation: {str(e)}"
+        state.is_complete = True
+
+    return state
+
+
 def create_beta_educational_graph():
     """Create the LangGraph workflow for gRPC beta agent"""
     workflow = StateGraph(ReActEducationalState)
     
-    # Add the beta agent node
+    # Add nodes
     workflow.add_node("beta_agent", beta_react_step)
-    
+    workflow.add_node("explain_question", explain_question_node)
+
     # Add edges
     workflow.add_edge(START, "beta_agent")
     workflow.add_conditional_edges(
@@ -761,9 +971,13 @@ def create_beta_educational_graph():
         should_continue_beta,
         {
             "beta_agent": "beta_agent",
+            "explain_question": "explain_question",
             END: END
         }
     )
+
+    # Explanation node always ends
+    workflow.add_edge("explain_question", END)
     
     # Compile with memory
     memory = MemorySaver()

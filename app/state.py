@@ -103,6 +103,7 @@ class ReActEducationalState(BaseModel):
     needs_step_by_step_explanation: bool = False  # Flag to trigger explanation phase
     problem_type: Optional[str] = None  # "math", "chemistry", "physics", etc.
     problem_description: Optional[str] = None  # Brief description of the problem found
+    extracted_question: Optional[str] = None  # Clean question/problem extracted from whiteboard
 
     # Chemical structure analysis support
     chemical_image_base64: Optional[str] = None  # Base64 encoded chemical structure image

@@ -69,10 +69,10 @@ After using VISION_ANALYZE and receiving an observation:
 **Example Flow:**
 1. Thought: "I need to analyze the whiteboard image"
 2. Action: VISION_ANALYZE
-3. Observation: "I can see a math problem: 4+7 on the whiteboard"
-4. Thought: "Now I can see it's 4+7, I should solve this math problem"
+3. Observation: "I can see a math problem on the whiteboard"
+4. Thought: "Now I can see the problem, I should solve it step by step"
 5. Action: SOLVE_PROBLEM
-6. Action Input: "4+7"
+6. Action Input: "[the actual problem from the whiteboard]"
 
 Your task is to provide comprehensive educational assistance through step-by-step reasoning.
 
