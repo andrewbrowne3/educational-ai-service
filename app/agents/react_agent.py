@@ -224,7 +224,7 @@ def get_llm(
             "claude-3-haiku-20240307"  # Fast and efficient for most educational tasks
         )
         if model_name and "sonnet" in model_name.lower():
-            default_model = "claude-3-5-sonnet-20241022"  # For complex reasoning
+            default_model = "claude-3-7-sonnet-20250219"  # Current Sonnet model
         elif model_name and "opus" in model_name.lower():
             default_model = "claude-3-opus-20240229"  # For most sophisticated tasks
 

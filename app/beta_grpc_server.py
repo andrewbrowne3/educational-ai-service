@@ -146,21 +146,41 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
             
             # Stream the graph execution
             step_count = 0
-            
+            final_state = None
+
             # Stream intermediate states
             for output in self.beta_graph.stream(initial_state, config):
                 step_count += 1
-                
-                # Extract state from output
-                if isinstance(output, dict):
-                    # Get the agent key from the output
-                    agent_key = list(output.keys())[0] if output else "beta_agent"
-                    state = output.get(agent_key, output)
-                    if isinstance(state, dict):
-                        state = ReActEducationalState(**state)
-                else:
-                    state = output
-                
+
+                # Extract state from output with better error handling
+                try:
+                    if isinstance(output, dict):
+                        # Get the agent key from the output
+                        agent_key = list(output.keys())[0] if output else "beta_agent"
+                        state = output.get(agent_key, output)
+                        if isinstance(state, dict):
+                            state = ReActEducationalState(**state)
+                        elif isinstance(state, str):
+                            logger.warning(f"Got string state from agent {agent_key}: {state[:100]}...")
+                            continue  # Skip this iteration
+                    else:
+                        state = output
+                        if isinstance(state, str):
+                            logger.warning(f"Got string output directly: {state[:100]}...")
+                            continue  # Skip this iteration
+
+                    # Ensure we have a valid state object
+                    if not hasattr(state, 'react_trace'):
+                        logger.warning(f"Invalid state object: {type(state)} - {str(state)[:100]}...")
+                        continue
+
+                    # Keep reference to latest valid state
+                    final_state = state
+
+                except Exception as state_error:
+                    logger.error(f"Error processing state: {state_error}, output: {str(output)[:200]}...")
+                    continue
+
                 # Stream current step if available
                 if state.react_trace:
                     current_step = state.react_trace[-1]
@@ -172,7 +192,7 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                         action_input=current_step.get("action_input", ""),
                         observation=current_step.get("observation", "")
                     )
-                
+
                 # Check if navigation is found
                 if state.navigation_target:
                     navigation_suggestion = education_service_pb2.NavigationSuggestion(
@@ -185,28 +205,37 @@ class EducationalAnalysisServicer(education_service_pb2_grpc.EducationalAnalysis
                         type=education_service_pb2.StreamingAnalysisResponse.NAVIGATION,
                         navigation=navigation_suggestion
                     )
-                
+
                 # Check if complete
                 if state.is_complete:
                     break
-            
-            # Send final response
-            final_result = self.beta_graph.invoke(initial_state, config)
-            if isinstance(final_result, dict):
-                # Get the final state from the agent
-                agent_key = list(final_result.keys())[0] if final_result else "beta_agent"
-                final_state_data = final_result.get(agent_key, final_result)
-                if isinstance(final_state_data, dict):
-                    final_state = ReActEducationalState(**final_state_data)
+
+            # Send final response using the last state
+            try:
+                if final_state and hasattr(final_state, 'final_response'):
+                    final_answer = final_state.final_response or "Analysis completed"
+                    logger.info(f"Using final_response from state: {final_answer[:100]}...")
+                elif final_state and hasattr(final_state, 'react_trace') and final_state.react_trace:
+                    # Use the last observation if no final_response
+                    last_step = final_state.react_trace[-1]
+                    final_answer = last_step.get('observation', 'Analysis completed')
+                    logger.info(f"Using last observation as final answer: {final_answer[:100]}...")
                 else:
-                    final_state = final_state_data
-            else:
-                final_state = final_result
-            
-            yield education_service_pb2.StreamingAnalysisResponse(
-                type=education_service_pb2.StreamingAnalysisResponse.COMPLETE,
-                final_answer=final_state.final_response or "Analysis completed"
-            )
+                    final_answer = "Analysis completed"
+                    logger.warning(f"No valid final state, using fallback. final_state type: {type(final_state)}")
+
+                yield education_service_pb2.StreamingAnalysisResponse(
+                    type=education_service_pb2.StreamingAnalysisResponse.COMPLETE,
+                    final_answer=final_answer
+                )
+                logger.info(f"Successfully sent COMPLETE response")
+
+            except Exception as final_error:
+                logger.error(f"Error creating final response: {final_error}, final_state: {type(final_state)}")
+                yield education_service_pb2.StreamingAnalysisResponse(
+                    type=education_service_pb2.StreamingAnalysisResponse.COMPLETE,
+                    final_answer="Analysis completed"
+                )
 
         except Exception as e:
             logger.error(f"Error in streaming analysis: {str(e)}", exc_info=True)

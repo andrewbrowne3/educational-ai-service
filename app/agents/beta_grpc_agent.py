@@ -155,6 +155,22 @@ IMMEDIATELY use NAVIGATE action for any of these query patterns:
 - Use ANSWER for simple, direct questions that don't need elaborate reasoning
 - Use FINISH when the user's request has been fully addressed
 
+**CRITICAL POST-ANALYSIS LOGIC:**
+After using ANALYZE_WHITEBOARD_BINARY and receiving an observation:
+- If observation contains a MATH PROBLEM (equations, calculations, numbers) → Use SOLVE action to solve it
+- If observation contains a QUESTION → Use EXPLAIN action to answer it
+- If observation shows COMPLETE SOLUTION → Use FINISH action immediately
+- If observation shows CHEMICAL STRUCTURE → Use appropriate chemical action or FINISH
+- DO NOT repeat ANALYZE_WHITEBOARD_BINARY - move to the next logical step based on what you found
+
+**Example Flow:**
+1. Thought: "I need to analyze the whiteboard image"
+2. Action: ANALYZE_WHITEBOARD_BINARY
+3. Observation: "I can see a math problem: 4+7 on the whiteboard"
+4. Thought: "Now I can see it's 4+7, I should solve this math problem"
+5. Action: SOLVE
+6. Action Input: "4+7"
+
 **Educational Focus Areas:**
 - Chemistry: Periodic table, reactions, molecular structure, lab procedures
 - Physics: Mechanics, waves, electricity, quantum concepts, simulations
@@ -254,7 +270,11 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                 # Store analysis in state for future reference
                 if hasattr(state, 'vision_analysis'):
                     state.vision_analysis = analysis
-                
+
+                # CLEAR IMAGE DATA: Prevent repeated analysis of same image
+                state.whiteboard_image_binary = None
+                print(f"🧹 CLEARED binary image data to prevent re-analysis")
+
                 # Suggest navigation based on subject
                 if analysis['subject'] == 'chemistry':
                     response += "\n\n[gRPC Beta] You might want to explore the Chemistry Lab for more practice!"
@@ -262,7 +282,33 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                     response += "\n\n[gRPC Beta] Check out the Physics Labs for interactive simulations!"
                 elif analysis['subject'] == 'mathematics':
                     response += "\n\n[gRPC Beta] Try the Algebra Labs for step-by-step problem solving!"
-                
+
+                # AUTO-COMPLETE: If whiteboard analysis directly answers the user's query, finish immediately
+                if analysis.get('full_analysis'):
+                    # Check if this analysis likely answers the user's question
+                    query_lower = state.query.lower()
+                    analysis_lower = analysis['full_analysis'].lower()
+
+                    # Complete for direct analysis requests
+                    completion_indicators = [
+                        'analyze', 'what is on', 'what does', 'solve', 'calculate', 'explain',
+                        'show me', 'tell me about', 'what are', 'identify', 'describe'
+                    ]
+
+                    if any(indicator in query_lower for indicator in completion_indicators):
+                        print(f"🔍 WHITEBOARD ANALYSIS COMPLETE: Query '{state.query}' answered by analysis - FINISHING")
+                        state.is_complete = True
+                        try:
+                            if hasattr(state, 'final_response') and isinstance(state, ReActEducationalState):
+                                state.final_response = response
+                        except (AttributeError, TypeError):
+                            pass
+                        try:
+                            if hasattr(state, 'final_educational_content') and isinstance(state, ReActEducationalState):
+                                state.final_educational_content = response
+                        except (AttributeError, TypeError):
+                            pass
+
                 return response
             else:
                 return f"Binary vision analysis failed: {result.get('error', 'Unknown error')}"
@@ -281,7 +327,37 @@ def execute_beta_action(state: ReActEducationalState, action: str, action_input:
                 # Store analysis in state
                 if hasattr(state, 'vision_analysis'):
                     state.vision_analysis = analysis
-                
+
+                # CLEAR IMAGE DATA: Prevent repeated analysis of same image (fallback mode)
+                state.whiteboard_image = None
+                print(f"🧹 CLEARED base64 image data to prevent re-analysis")
+
+                # AUTO-COMPLETE: If whiteboard analysis directly answers the user's query, finish immediately
+                if analysis.get('full_analysis'):
+                    # Check if this analysis likely answers the user's question
+                    query_lower = state.query.lower()
+                    analysis_lower = analysis['full_analysis'].lower()
+
+                    # Complete for direct analysis requests
+                    completion_indicators = [
+                        'analyze', 'what is on', 'what does', 'solve', 'calculate', 'explain',
+                        'show me', 'tell me about', 'what are', 'identify', 'describe'
+                    ]
+
+                    if any(indicator in query_lower for indicator in completion_indicators):
+                        print(f"🔍 WHITEBOARD ANALYSIS COMPLETE (Fallback): Query '{state.query}' answered by analysis - FINISHING")
+                        state.is_complete = True
+                        try:
+                            if hasattr(state, 'final_response') and isinstance(state, ReActEducationalState):
+                                state.final_response = response
+                        except (AttributeError, TypeError):
+                            pass
+                        try:
+                            if hasattr(state, 'final_educational_content') and isinstance(state, ReActEducationalState):
+                                state.final_educational_content = response
+                        except (AttributeError, TypeError):
+                            pass
+
                 return response
             else:
                 return f"Vision analysis failed: {result.get('error', 'Unknown error')}"
@@ -540,6 +616,10 @@ def beta_react_step(state: ReActEducationalState) -> ReActEducationalState:
     elif hasattr(state, 'whiteboard_image') and state.whiteboard_image:
         has_image_data = "Yes (Base64 - Legacy)"
         image_context = "\n\n**BASE64 IMAGE DETECTED (Legacy Mode)**\nFallback to legacy base64 image analysis."
+    else:
+        # NO IMAGE DATA: Make sure agent knows image was already analyzed
+        if state.current_step > 0 and any("ANALYZE_WHITEBOARD" in action for action in state.action_history):
+            image_context = "\n\n**IMAGE ALREADY ANALYZED**: Previous steps show whiteboard image was already analyzed. Do not repeat image analysis. Proceed with next logical step based on the analysis results."
     
     # Generate ReAct response with enhanced context
     react_chain = BETA_REACT_TEMPLATE | llm | StrOutputParser()

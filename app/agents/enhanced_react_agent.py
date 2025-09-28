@@ -20,7 +20,7 @@ def get_llm(provider: str = "anthropic", model: Optional[str] = None, temperatur
     """Get LLM instance based on provider (preserving existing functionality)"""
     if provider == "anthropic":
         return ChatAnthropic(
-            model=model or "claude-3-5-sonnet-20241022",
+            model=model or "claude-3-7-sonnet-20250219",
             temperature=temperature
         )
     elif provider == "openai":
@@ -31,7 +31,7 @@ def get_llm(provider: str = "anthropic", model: Optional[str] = None, temperatur
     else:
         # Default to Anthropic
         return ChatAnthropic(
-            model="claude-3-5-sonnet-20241022",
+            model="claude-3-7-sonnet-20250219",
             temperature=temperature
         )
 
@@ -57,6 +57,22 @@ AVAILABLE ACTIONS:
 - VISION_ANALYZE: Analyze whiteboard images or diagrams
 - COMPILE_EXPLANATION: Combine all learning components into final explanation
 - FINISH: Complete the educational process
+
+**CRITICAL POST-ANALYSIS LOGIC:**
+After using VISION_ANALYZE and receiving an observation:
+- If observation contains a MATH PROBLEM (equations, calculations, numbers) → Use SOLVE_PROBLEM action to solve it
+- If observation contains a QUESTION → Use EXPLAIN_STEP_BY_STEP action to answer it
+- If observation shows COMPLETE SOLUTION → Use FINISH action immediately
+- If observation shows CHEMICAL STRUCTURE → Use appropriate action or FINISH
+- DO NOT repeat VISION_ANALYZE - move to the next logical step based on what you found
+
+**Example Flow:**
+1. Thought: "I need to analyze the whiteboard image"
+2. Action: VISION_ANALYZE
+3. Observation: "I can see a math problem: 4+7 on the whiteboard"
+4. Thought: "Now I can see it's 4+7, I should solve this math problem"
+5. Action: SOLVE_PROBLEM
+6. Action Input: "4+7"
 
 Your task is to provide comprehensive educational assistance through step-by-step reasoning.
 
@@ -344,8 +360,30 @@ def execute_enhanced_educational_action(
             
             # Store vision analysis
             state.vision_analysis = result
-            
-            return f"Vision analysis completed:\n{result.get('full_analysis', 'Analysis complete')}"
+
+            response = f"Vision analysis completed:\n{result.get('full_analysis', 'Analysis complete')}"
+
+            # AUTO-COMPLETE: If vision analysis directly answers the user's query, finish immediately
+            if result.get('full_analysis'):
+                # Check if this analysis likely answers the user's question
+                query_lower = state.query.lower()
+
+                # Complete for direct analysis requests
+                completion_indicators = [
+                    'analyze', 'what is on', 'what does', 'solve', 'calculate', 'explain',
+                    'show me', 'tell me about', 'what are', 'identify', 'describe'
+                ]
+
+                if any(indicator in query_lower for indicator in completion_indicators):
+                    print(f"🔍 VISION ANALYSIS COMPLETE: Query '{state.query}' answered by analysis - FINISHING")
+                    state.is_complete = True
+                    state.learning_path_complete = True
+                    if hasattr(state, 'final_response'):
+                        state.final_response = response
+                    if hasattr(state, 'final_educational_content'):
+                        state.final_educational_content = response
+
+            return response
         else:
             return "No whiteboard image provided for analysis"
     
