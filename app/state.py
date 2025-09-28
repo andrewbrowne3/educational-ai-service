@@ -105,6 +105,12 @@ class ReActEducationalState(BaseModel):
     problem_description: Optional[str] = None  # Brief description of the problem found
     extracted_question: Optional[str] = None  # Clean question/problem extracted from whiteboard
 
+    # Two-node workflow state fields
+    key_numbers: List[str] = Field(default_factory=list)  # Numbers extracted from whiteboard via spaCy
+    key_concepts: List[str] = Field(default_factory=list)  # Key nouns/concepts via spaCy
+    key_actions: List[str] = Field(default_factory=list)  # Key verbs/actions via spaCy
+    workflow_path: Optional[str] = None  # "whiteboard" or "agent" - determines routing
+
     # Chemical structure analysis support
     chemical_image_base64: Optional[str] = None  # Base64 encoded chemical structure image
     chemical_analysis_data: Optional[Dict[str, Any]] = None  # Chemical analysis results

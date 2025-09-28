@@ -874,6 +874,162 @@ def _extract_question_from_analysis(full_analysis: str, problem_type: str) -> st
     return topic or f"Please explain the {problem_type} problem shown on the whiteboard"
 
 
+def extract_whiteboard_text(state: ReActEducationalState) -> ReActEducationalState:
+    """Node 1: Extract text/questions from whiteboard image using vision + spaCy"""
+
+    print(f"📸 EXTRACT NODE: Starting whiteboard text extraction")
+
+    # Initialize vision tool
+    vision_tool = WhiteboardVisionTool(provider=state.llm_provider)
+
+    # Check for binary image data (gRPC optimized)
+    if hasattr(state, 'whiteboard_image_binary') and state.whiteboard_image_binary:
+        print(f"🔍 EXTRACT NODE: Processing binary image data ({len(state.whiteboard_image_binary)} bytes)")
+        result = vision_tool.analyze_whiteboard_binary(state.whiteboard_image_binary)
+
+        if result["success"]:
+            analysis = result["analysis"]
+
+            # Extract clean question from the analysis
+            full_analysis = analysis.get('full_analysis', '')
+            problem_type = analysis.get('subject', 'general').lower()
+
+            # Use spaCy + extraction logic to get clean question
+            extracted_question = _extract_question_from_analysis(full_analysis, problem_type)
+
+            # Store extraction results in state
+            state.extracted_question = extracted_question
+            state.subject = analysis.get('subject', 'general')
+            state.topic = analysis.get('topic', '')
+            state.problem_type = problem_type
+
+            # Extract additional context using spaCy
+            spacy_data = simple_spacy_extract(extracted_question)
+            state.key_numbers = spacy_data.get('numbers', [])
+            state.key_concepts = spacy_data.get('nouns', [])
+            state.key_actions = spacy_data.get('verbs', [])
+
+            # Clear image data to prevent reprocessing
+            state.whiteboard_image_binary = None
+
+            print(f"✅ EXTRACT NODE: Successfully extracted question: '{extracted_question[:100]}...'")
+            print(f"📊 EXTRACT NODE: Subject={state.subject}, Numbers={len(state.key_numbers)}, Concepts={len(state.key_concepts)}")
+
+        else:
+            print(f"❌ EXTRACT NODE: Vision analysis failed: {result.get('error', 'Unknown error')}")
+            state.final_response = f"I couldn't analyze the whiteboard image: {result.get('error', 'Unknown error')}"
+            state.is_complete = True
+
+    elif hasattr(state, 'whiteboard_image') and state.whiteboard_image:
+        # Fallback to base64 image
+        print(f"🔍 EXTRACT NODE: Processing base64 image data (fallback mode)")
+        result = vision_tool.analyze_whiteboard(state.whiteboard_image)
+
+        if result["success"]:
+            analysis = result["analysis"]
+
+            # Same extraction logic as binary
+            full_analysis = analysis.get('full_analysis', '')
+            problem_type = analysis.get('subject', 'general').lower()
+            extracted_question = _extract_question_from_analysis(full_analysis, problem_type)
+
+            state.extracted_question = extracted_question
+            state.subject = analysis.get('subject', 'general')
+            state.topic = analysis.get('topic', '')
+            state.problem_type = problem_type
+
+            spacy_data = simple_spacy_extract(extracted_question)
+            state.key_numbers = spacy_data.get('numbers', [])
+            state.key_concepts = spacy_data.get('nouns', [])
+            state.key_actions = spacy_data.get('verbs', [])
+
+            state.whiteboard_image = None
+
+            print(f"✅ EXTRACT NODE: Successfully extracted (fallback): '{extracted_question[:100]}...'")
+
+        else:
+            print(f"❌ EXTRACT NODE: Fallback vision analysis failed: {result.get('error', 'Unknown error')}")
+            state.final_response = f"I couldn't analyze the whiteboard image: {result.get('error', 'Unknown error')}"
+            state.is_complete = True
+    else:
+        print(f"❌ EXTRACT NODE: No image data found in state")
+        state.final_response = "No whiteboard image was provided for analysis."
+        state.is_complete = True
+
+    return state
+
+
+def teacher_answer_node(state: ReActEducationalState) -> ReActEducationalState:
+    """Node 2: Provide educational explanation as a teacher using LangChain templates"""
+
+    if not state.extracted_question:
+        print("⚠️ TEACHER NODE: No extracted question found")
+        state.final_response = "I don't have a clear question to explain. Please try uploading your whiteboard again."
+        state.is_complete = True
+        return state
+
+    print(f"🎓 TEACHER NODE: Providing educational explanation for: '{state.extracted_question[:100]}...'")
+
+    # Get the LLM instance
+    llm = ChatAnthropic(
+        model="claude-3-sonnet-20240229",
+        temperature=0.3,
+        max_tokens=4096
+    )
+
+    # Create LangChain template with teacher persona
+    messages = [
+        ("system", "You are an expert {subject} teacher providing clear, step-by-step explanations. Your goal is to help students understand both the solution and the underlying concepts."),
+        ("human", """
+Question/Problem: {question}
+
+Subject: {subject}
+Topic: {topic}
+Key Numbers: {numbers}
+Key Concepts: {concepts}
+Required Actions: {actions}
+
+As an experienced teacher, please provide a comprehensive explanation that includes:
+
+1. **Problem Understanding**: What is this problem asking?
+2. **Concepts Review**: What key concepts are needed?
+3. **Step-by-Step Solution**: Break down the solution process
+4. **Final Answer**: Provide the clear final answer
+5. **Teaching Tips**: Common mistakes to avoid or helpful insights
+
+Make your explanation appropriate for a student learning {subject}. Be encouraging and educational.
+        """)
+    ]
+
+    # Create prompt template and chain
+    prompt_template = ChatPromptTemplate.from_messages(messages)
+    chain = prompt_template | llm | StrOutputParser()
+
+    try:
+        # Invoke with extracted data
+        explanation = chain.invoke({
+            "question": state.extracted_question,
+            "subject": state.subject or 'general studies',
+            "topic": state.topic or 'problem solving',
+            "numbers": ', '.join(state.key_numbers[:5]) if state.key_numbers else 'none identified',
+            "concepts": ', '.join(state.key_concepts[:8]) if state.key_concepts else 'general concepts',
+            "actions": ', '.join(state.key_actions[:5]) if state.key_actions else 'problem solving'
+        })
+
+        # Set the explanation as final response
+        state.final_response = explanation
+        state.is_complete = True
+
+        print(f"✅ TEACHER NODE: Generated {len(explanation)} character educational explanation")
+
+    except Exception as e:
+        print(f"❌ TEACHER NODE ERROR: {str(e)}")
+        state.final_response = f"I encountered an error while generating the explanation: {str(e)}"
+        state.is_complete = True
+
+    return state
+
+
 def explain_question_node(state: ReActEducationalState) -> ReActEducationalState:
     """Dedicated node for providing step-by-step educational explanations using LangChain templates + spaCy"""
 
@@ -956,29 +1112,68 @@ Make your explanation appropriate for a {level} level {learning_style} learner.
     return state
 
 
-def create_beta_educational_graph():
-    """Create the LangGraph workflow for gRPC beta agent"""
-    workflow = StateGraph(ReActEducationalState)
-    
-    # Add nodes
-    workflow.add_node("beta_agent", beta_react_step)
-    workflow.add_node("explain_question", explain_question_node)
+def router_node(state: ReActEducationalState) -> ReActEducationalState:
+    """Router node: decides between whiteboard workflow or agent workflow"""
 
-    # Add edges
-    workflow.add_edge(START, "beta_agent")
+    # Check if this is a whiteboard analysis request
+    has_image = (hasattr(state, 'whiteboard_image_binary') and state.whiteboard_image_binary) or \
+                (hasattr(state, 'whiteboard_image') and state.whiteboard_image)
+
+    if has_image:
+        print(f"🔀 ROUTER: Image detected, routing to whiteboard workflow")
+        state.workflow_path = "whiteboard"
+    else:
+        print(f"🔀 ROUTER: No image, routing to agent workflow for navigation/chat")
+        state.workflow_path = "agent"
+
+    return state
+
+
+def should_continue_router(state: ReActEducationalState) -> str:
+    """Conditional routing based on workflow path"""
+    return state.workflow_path
+
+
+def create_beta_educational_graph():
+    """Create the LangGraph workflow with router and two-node whiteboard workflow"""
+    workflow = StateGraph(ReActEducationalState)
+
+    # Add all nodes
+    workflow.add_node("router", router_node)
+    workflow.add_node("extract_whiteboard_text", extract_whiteboard_text)
+    workflow.add_node("teacher_answer_node", teacher_answer_node)
+    workflow.add_node("beta_agent", beta_react_step)
+    workflow.add_node("explain_question", explain_question_node)  # Keep for legacy support
+
+    # Start with router
+    workflow.add_edge(START, "router")
+
+    # Conditional edges from router
+    workflow.add_conditional_edges(
+        "router",
+        should_continue_router,
+        {
+            "whiteboard": "extract_whiteboard_text",  # Whiteboard workflow path
+            "agent": "beta_agent"  # Agent workflow path
+        }
+    )
+
+    # Whiteboard workflow: extract → teacher → end
+    workflow.add_edge("extract_whiteboard_text", "teacher_answer_node")
+    workflow.add_edge("teacher_answer_node", END)
+
+    # Agent workflow: agent loop with legacy explanation support
     workflow.add_conditional_edges(
         "beta_agent",
         should_continue_beta,
         {
             "beta_agent": "beta_agent",
-            "explain_question": "explain_question",
+            "explain_question": "explain_question",  # Legacy support
             END: END
         }
     )
-
-    # Explanation node always ends
     workflow.add_edge("explain_question", END)
-    
+
     # Compile with memory
     memory = MemorySaver()
     return workflow.compile(checkpointer=memory)
