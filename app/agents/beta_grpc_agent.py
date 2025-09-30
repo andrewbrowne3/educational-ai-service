@@ -972,7 +972,7 @@ def teacher_answer_node(state: ReActEducationalState) -> ReActEducationalState:
 
     # Get the LLM instance
     llm = ChatAnthropic(
-        model="claude-3-sonnet-20240229",
+        model="claude-3-7-sonnet-20250219",  # Updated to current model
         temperature=0.3,
         max_tokens=4096
     )
@@ -1047,7 +1047,7 @@ def explain_question_node(state: ReActEducationalState) -> ReActEducationalState
 
     # Get the LLM instance
     llm = ChatAnthropic(
-        model="claude-3-sonnet-20240229",
+        model="claude-3-7-sonnet-20250219",  # Updated to current model
         temperature=0.3,
         max_tokens=4096
     )
